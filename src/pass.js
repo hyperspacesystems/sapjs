@@ -385,7 +385,7 @@ function runPassBody(app, opts) {
   app._viewsChanged = viewWrites > 0;
   app._lastPass = { trigger: opts.trigger || "refresh", writes };
   if (app._debug) {
-    console.log(`sap pass · trigger: ${app._lastPass.trigger} · writes ${writes}/${paints.length}`);
+    console.log(`sap pass · trigger: ${pass.trigger} · writes ${writes}/${paints.length}`);
   }
   return pass;
 }

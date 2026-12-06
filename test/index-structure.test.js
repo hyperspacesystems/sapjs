@@ -108,9 +108,10 @@ describe("index reference: the JS surface and extension point are documented", (
     }
   });
 
-  test("the reference names the one extension point and that there are no plugins", () => {
+  test("the reference names custom formats and how a plugin is installed", () => {
     expect(ref.textContent).toMatch(/Sap\.formats\./);
-    expect(ref.textContent).toMatch(/no custom directives or plugins/i);
+    expect(ref.textContent).toContain("Sap.use(definition)");
+    expect(ref.textContent).not.toMatch(/no custom directives|the one extension point/i);
   });
 });
 

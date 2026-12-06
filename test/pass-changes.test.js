@@ -353,7 +353,7 @@ describe("Sap.flush()", () => {
   });
 
   test("flush: a pass queued by the pass it ran is settled too", () => {
-    const root = mount(`<main sap id="app" state="n:num, seen:num" n="1" seen="0">
+    const root = mount(`<main sap id="app" state="n:num seen:num" n="1" seen="0">
       <b effect="if (state.seen !== state.n) Sap(el).seen = state.n"></b>
       <output id="out" text="state.seen">0</output>
     </main>`);
@@ -362,6 +362,7 @@ describe("Sap.flush()", () => {
     Sap.flush();
     expect(root.querySelector("#out").textContent).toBe("2");
     expect(root.getAttribute("seen")).toBe("2");
+    expect(Sap.report().errors).toEqual([]);
   });
 });
 

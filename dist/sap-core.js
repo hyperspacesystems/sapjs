@@ -1726,7 +1726,7 @@ ${src}` : `"use strict"; return (${src});`;
     app._viewsChanged = viewWrites > 0;
     app._lastPass = { trigger: opts.trigger || "refresh", writes };
     if (app._debug) {
-      console.log(`sap pass \xB7 trigger: ${app._lastPass.trigger} \xB7 writes ${writes}/${paints.length}`);
+      console.log(`sap pass \xB7 trigger: ${pass.trigger} \xB7 writes ${writes}/${paints.length}`);
     }
     return pass;
   }
@@ -2099,7 +2099,7 @@ ${src}` : `"use strict"; return (${src});`;
   function now() {
     return typeof performance !== "undefined" && performance.now ? performance.now() : 0;
   }
-  function mountApp(root) {
+  function mountApp(root, register) {
     const name = root.id || root.getAttribute("sap") || `app-${appSeq++}`;
     const diag = new Diagnostics(name);
     const appRec = {
@@ -2114,6 +2114,7 @@ ${src}` : `"use strict"; return (${src});`;
       _mountMs: 0,
       _mountWrites: 0
     };
+    register(appRec);
     const ok = lintApp(root, diag);
     if (!ok) {
       appRec.halted = true;
@@ -2540,6 +2541,15 @@ ${src}` : `"use strict"; return (${src});`;
       const derived = capability("derived");
       if (derived && typeof derived.mounted === "function") derived.mounted();
     }
+    function register(appRec) {
+      registry.set(appRec.root, appRec);
+      order.push(appRec);
+    }
+    function logGreenLine(app) {
+      const line = debugApi.greenLine(app);
+      if (app.diag.errors.length || app.halted) console.error(line);
+      else console.log(line);
+    }
     function mountAll2(docRoot = document) {
       if (disabled) return [];
       installOnce();
@@ -2548,16 +2558,9 @@ ${src}` : `"use strict"; return (${src});`;
       const fresh = [];
       for (const root of roots) {
         if (registry.has(root) || insideClosedBoundary(root)) continue;
-        const appRec = mountApp(root);
-        registry.set(root, appRec);
-        order.push(appRec);
-        fresh.push(appRec);
+        fresh.push(mountApp(root, register));
       }
-      for (const app of fresh) {
-        const line = debugApi.greenLine(app);
-        if (app.diag.errors.length || app.halted) console.error(line);
-        else console.log(line);
-      }
+      for (const app of fresh) logGreenLine(app);
       announceMounted();
       return fresh;
     }
@@ -2569,12 +2572,8 @@ ${src}` : `"use strict"; return (${src});`;
       const root = typeof rootOrSel === "string" ? document.querySelector(rootOrSel) : rootOrSel;
       if (!root) return null;
       if (registry.has(root)) return registry.get(root);
-      const appRec = mountApp(root);
-      registry.set(root, appRec);
-      order.push(appRec);
-      const line = debugApi.greenLine(appRec);
-      if (appRec.diag.errors.length || appRec.halted) console.error(line);
-      else console.log(line);
+      const appRec = mountApp(root, register);
+      logGreenLine(appRec);
       return appRec;
     }
     const Sap2 = accessor.Sap;

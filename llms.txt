@@ -950,9 +950,11 @@ mirror a derived plaintext value into a normal field.
 
 - Expressions compile with `new Function`, so a Content Security Policy without
   `'unsafe-eval'` breaks every expression in the page. There is no precompiled mode.
-- The vocabulary is frozen. There are no custom directives and no plugin system, precisely
-  so that an unknown attribute is always a typo and the did-you-mean guarantee holds. The
-  one extension point is a custom text format.
+- An unknown attribute is treated as a typo with a did-you-mean hint, unless a plugin
+  declared it. A custom text format (`Sap.formats.eur = ...`) is the simplest extension.
+  `Sap.use(definition)` installs a plugin. A plugin can add a boundary the engine stays
+  out of, a directive, an expression helper, a format, or an API on `Sap`. sapjs ships
+  one plugin of its own, the grid.
 - No moustache interpolation, and no `x-` or `v-` dialect. Both halt with a message naming
   the sapjs spelling.
 - Field names must be lowercase identifiers with no hyphens.

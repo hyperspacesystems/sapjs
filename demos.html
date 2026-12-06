@@ -1162,7 +1162,7 @@
     <tr><td><code>Sap.refresh()</code></td><td>Run one synchronous pass. Set state, refresh, then read the painted DOM on the next line.</td></tr>
     <tr><td><code>Sap.mount(root?)</code></td><td>Mount a root added after load, or rescan all <code>[sap]</code>. Already-mounted roots are skipped.</td></tr>
     <tr><td><code>Sap.batch(label, fn)</code></td><td>Run a bulk mutation; with Hyperclay undo present, label it as one undo entry.</td></tr>
-    <tr><td><code>Sap.formats.x</code> / <code>Sap.config({formats})</code></td><td>Register a custom text format — the one extension point.</td></tr>
+    <tr><td><code>Sap.formats.x</code> / <code>Sap.config({formats})</code></td><td>Register a custom text format.</td></tr>
     <tr><td><code>Sap.status()</code> / <code>report()</code> / <code>why(el)</code> / <code>doctor()</code></td><td>Inspect a mounted app: status twin · error list · field resolution · full-page audit (section 07).</td></tr>
   </table>
 
@@ -1181,7 +1181,7 @@
 
   <div class="card-plain" style="margin-top:16px">
     <h3>Extending sap</h3>
-    <p style="color:var(--muted); font-size:13.5px;">The vocabulary is frozen on purpose: an unknown attribute is always a typo, never a plugin, so the did-you-mean guarantee holds. The one extension point is a custom text format: <code class="mono">Sap.formats.eur = n =&gt; '€' + Number(n).toFixed(2)</code>, then use it anywhere a built-in goes, like <code class="mono">text:eur="state.price"</code>. There are no custom directives or plugins in v1.</p>
+    <p style="color:var(--muted); font-size:13.5px;">A custom text format is the simplest extension: <code class="mono">Sap.formats.eur = n =&gt; '€' + Number(n).toFixed(2)</code>, used like <code class="mono">text:eur="state.price"</code>. <code class="mono">Sap.use(definition)</code> installs a plugin. A plugin can add a boundary the engine stays out of, a directive, an expression helper, a format, or an API on <code class="mono">Sap</code>. sapjs ships one plugin of its own, the grid. An unknown attribute is still treated as a typo with a did-you-mean hint, unless a plugin declared it.</p>
   </div>
 </section>
 

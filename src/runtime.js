@@ -91,6 +91,17 @@ export function createSap({ createAccessor, installInput, debugExtras }) {
     if (derived && typeof derived.mounted === "function") derived.mounted();
   }
 
+  function register(appRec) {
+    registry.set(appRec.root, appRec);
+    order.push(appRec);
+  }
+
+  function logGreenLine(app) {
+    const line = debugApi.greenLine(app);
+    if (app.diag.errors.length || app.halted) console.error(line);
+    else console.log(line);
+  }
+
   function mountAll(docRoot = document) {
     if (disabled) return [];
     installOnce();
@@ -99,16 +110,9 @@ export function createSap({ createAccessor, installInput, debugExtras }) {
     const fresh = [];
     for (const root of roots) {
       if (registry.has(root) || insideClosedBoundary(root)) continue;
-      const appRec = mountApp(root);
-      registry.set(root, appRec);
-      order.push(appRec);
-      fresh.push(appRec);
+      fresh.push(mountApp(root, register));
     }
-    for (const app of fresh) {
-      const line = debugApi.greenLine(app);
-      if (app.diag.errors.length || app.halted) console.error(line);
-      else console.log(line);
-    }
+    for (const app of fresh) logGreenLine(app);
     announceMounted();
     return fresh;
   }
@@ -121,12 +125,8 @@ export function createSap({ createAccessor, installInput, debugExtras }) {
     const root = typeof rootOrSel === "string" ? document.querySelector(rootOrSel) : rootOrSel;
     if (!root) return null;
     if (registry.has(root)) return registry.get(root);
-    const appRec = mountApp(root);
-    registry.set(root, appRec);
-    order.push(appRec);
-    const line = debugApi.greenLine(appRec);
-    if (appRec.diag.errors.length || appRec.halted) console.error(line);
-    else console.log(line);
+    const appRec = mountApp(root, register);
+    logGreenLine(appRec);
     return appRec;
   }
 

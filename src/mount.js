@@ -51,7 +51,8 @@ function now() {
   return typeof performance !== "undefined" && performance.now ? performance.now() : 0;
 }
 
-export function mountApp(root) {
+// `register` runs before the first pass, so Sap(el) resolves inside that pass too.
+export function mountApp(root, register) {
   const name = root.id || root.getAttribute("sap") || `app-${appSeq++}`;
   const diag = new Diagnostics(name);
   const appRec = {
@@ -59,6 +60,7 @@ export function mountApp(root) {
     _state: null, _stats: null, _lastPass: null,
     _passes: 0, _broken: false, _mountMs: 0, _mountWrites: 0,
   };
+  register(appRec);
 
   const ok = lintApp(root, diag);
   if (!ok) {
