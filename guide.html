@@ -304,7 +304,27 @@
   &lt;label&gt;Children &lt;span use="stepper" scope="kids" data-max="4"&gt;&lt;/span&gt;&lt;/label&gt;
   &lt;p text="state.adults.value + state.kids.value + ' guests'"&gt;2 guests&lt;/p&gt;
 &lt;/main&gt;</code></pre>
-<p>Write <code>each=&quot;EXPR&quot; use=&quot;NAME&quot;</code> to draw every row from a named template with no inner <code>&lt;template&gt;</code>. When that template has <code>state=</code>, every row gets its own scope with those fields. A template can use itself through <code>each</code>, so tree data such as JSON with <code>children</code> draws to any depth.</p>
+<p>Write <code>each=&quot;EXPR&quot; use=&quot;NAME&quot;</code> to draw every row from a named template with no inner <code>&lt;template&gt;</code>. When that template has <code>:transient</code> <code>state=</code> fields, every row gets its own scope with those fields (saved fields on an <code>each</code> row fail with <code>E61</code>). A template can use itself through <code>each</code>, so tree data such as JSON with <code>children</code> draws to any depth.</p>
+<h4 id="widget-inputs"><a class="anchor" href="#widget-inputs">#</a>Widget inputs</h4>
+<p>A <code>use</code> host gives its template&#39;s declared <code>state=</code> fields values in three ways: a fixed attribute on the host (<code>max=&quot;5&quot;</code>), <code>bind:FIELD=&quot;outerField&quot;</code>, or <code>with:FIELD=&quot;expression&quot;</code>.</p>
+<pre class="block"><code class="language-html">&lt;template name="stepper" state="data-value:num=0 max:num=99"&gt;
+  &lt;span&gt;
+    &lt;button set:value="Math.min(state.value + 1, state.max)"&gt;+&lt;/button&gt;
+    &lt;b text="state.value"&gt;2&lt;/b&gt;
+  &lt;/span&gt;
+&lt;/template&gt;
+
+&lt;main sap state="nights:num=2 limit:num=14"&gt;
+  &lt;span use="stepper" bind:value="nights" with:max="state.limit"&gt;&lt;/span&gt;
+  &lt;span use="stepper" bind="nights"&gt;&lt;/span&gt;
+&lt;/main&gt;</code></pre>
+<ul>
+<li><code>bind:FIELD=&quot;outerField&quot;</code> links <code>FIELD</code> to <code>outerField</code> around the host in both directions: on the row&#39;s record (a saved row, or the record an <code>each=</code> row shows) when that record has the field, otherwise on the scope around the host. Writes inside the widget (<code>set:</code>, a bound control, <code>Sap(el)</code>) change <code>outerField</code>. The value saves once, on <code>outerField</code>, and the host keeps no attribute for it.</li>
+<li>Bare <code>bind=&quot;outerField&quot;</code> on a <code>use</code> host is short for <code>bind:value=&quot;outerField&quot;</code>. Declare that field as <code>data-value</code> in <code>state=</code> (<code>value</code> is an HTML attribute name and halts with <code>E06</code>); expressions still read <code>state.value</code>. A widget can pass its own linked field on to an inner widget with <code>&lt;span use=&quot;stepper&quot; bind:value=&quot;value&quot;&gt;</code>.</li>
+<li><code>with:FIELD=&quot;expression&quot;</code> passes a read only value computed on every pass in the caller&#39;s scope, where <code>state</code> and <code>item</code> mean what they mean at the host. It can pass an array or an object, read <code>calc:</code> fields, and never saves. Writing to it inside the widget reports <code>E68</code> and changes nothing.</li>
+<li>A value an input gives takes the template&#39;s declared type and default: <code>bind:value</code> linked to a field holding the text <code>&quot;4&quot;</code> arrives in a <code>:num</code> field as the number <code>4</code>, and a <code>with:</code> expression that gives <code>undefined</code> arrives as the template&#39;s default.</li>
+<li>HTML lowercases attribute names, so <code>bind:startDate</code> arrives as <code>bind:startdate</code> and matches the template&#39;s field without case. <code>attr:</code> on a host is a paint, never an input. <code>E67</code> reports an input field the template does not declare, <code>bind:</code> or <code>with:</code> without <code>use</code>, a <code>bind:</code> value that is not a field name, or <code>bind:</code> (or bare <code>bind</code>) naming a field that no scope, row or app around the host declares and no control binds (with a close match for unknown names). Giving one field twice on a host reports <code>E69</code>.</li>
+</ul>
 <h2 id="5-build-views-over-the-records"><a class="anchor" href="#5-build-views-over-the-records">#</a>5. Build views over the records</h2>
 <p>A filtered or sorted list must neither copy the records nor change them. This section shows how to draw a view with <code>each=</code>, and how to hide records when the records themselves are the visible list.</p>
 <p>Skip this section if the page shows every record in its saved order, with no search or filter.</p>
@@ -314,7 +334,7 @@
     &lt;li&gt;&lt;input type="checkbox" bind="done"&gt; &lt;span text="item.title"&gt;&lt;/span&gt;&lt;/li&gt;
   &lt;/template&gt;
 &lt;/ul&gt;</code></pre>
-<p><code>each=</code> takes an expression that returns an array. SapJS clones the <code>&lt;template&gt;</code> once per array element and places the rows after it, in array order. Inside a row, <code>item</code> is the array element. A bare <code>scope</code> on the <code>&lt;template&gt;</code> root element gives every drawn row its own <code>state=</code> fields on the row element; declare them <code>:transient</code> to keep them out of the file. Those fields follow the row through a reorder and end when the row leaves the list, while a <code>bind</code> in the row still edits the record.</p>
+<p><code>each=</code> takes an expression that returns an array. SapJS clones the <code>&lt;template&gt;</code> once per array element and places the rows after it, in array order. Inside a row, <code>item</code> is the array element. A bare <code>scope</code> on the <code>&lt;template&gt;</code> root element gives every drawn row its own <code>state=</code> fields on the row element. Row fields must be <code>:transient</code>, and any value that must be saved belongs on the record (<code>bind</code> a record field, or link a widget with <code>bind:</code>). Those <code>:transient</code> fields follow the row through a reorder and end when the row leaves the list, while a <code>bind</code> in the row still edits the record. Because SapJS draws a row again from its template whenever its record comes back after a filter clears, a merge, or a template change, a value kept in a row would be lost. SapJS refuses a row template with <code>E61</code> and draws no rows for that list when the row holds a saved <code>state=</code> field, <code>items=</code>, <code>item</code>, <code>persist</code>, editable text with no <code>bind</code>, or a <code>use</code> widget whose saved fields are not given with <code>bind:</code> or <code>with:</code>.</p>
 <ul>
 <li>Rows are matched by <code>key=</code>, which defaults to <code>item.$key</code>. A reorder moves the existing rows instead of rebuilding them, so focus and scroll inside a row survive.</li>
 <li>Rows are saved in the file with <code>data-key</code> and <code>sap-drawn</code> (a template fingerprint), so the list shows before scripts run. A fresh open takes them back by key with no mount writes, redrawing when the template changed. ClayJS leaves rows out of comparisons, undo and merges.</li>
@@ -336,7 +356,7 @@
   }
 &lt;/script&gt;</code></pre>
 <p><code>text=</code> writes the helper&#39;s return value into the <code>&lt;style&gt;</code> element on every pass. <code>hideRule</code> returns one CSS rule that hides each card whose title does not contain the search text, or an empty string when every card matches. <code>state.q</code> is the search text, held in a transient field (section 6). The helper never touches a record. For cards nested in lists, as on the board in section 9.2, the helper receives <code>state.lists.flatMap((l) =&gt; l.cards)</code> instead of <code>state.cards</code>.</p>
-<p>Keep the records as the main surface when the user edits structure. A <code>sortable</code> drag, rich text and in-place editing act on the elements they touch. View rows are never saved, so a drag inside a view moves nothing in the file. Make the records themselves the board or the table, and use views for everything secondary.</p>
+<p>Keep the records as the main surface when the user edits structure. A <code>sortable</code> drag, rich text and editing in place act on the elements they touch. An <code>each=</code> view draws its rows in the order of its expression on the next pass, so a drag inside a view does not reorder records. Make the records themselves the board or the table, and use views for everything secondary.</p>
 <h2 id="6-put-each-kind-of-state-in-its-place"><a class="anchor" href="#6-put-each-kind-of-state-in-its-place">#</a>6. Put each kind of state in its place</h2>
 <p>A value in the wrong place saves the wrong thing into the file: search text that should stay in one tab, or a total that should be computed. This section gives each kind of value one home.</p>
 <p>Skip this section if every value in your app is a saved record field, with nothing per-tab and nothing computed.</p>
@@ -392,7 +412,7 @@
     return { update: (next) =&gt; chart.setData(next), destroy: () =&gt; chart.remove() };
   };
 &lt;/script&gt;</code></pre>
-<p>For a chart, map or editor, <code>mount:NAME=&quot;INPUT&quot;</code> runs <code>Sap.mounts.NAME(el, input)</code> once <code>el</code> is on the page and shown (<code>undefined</code> with no value). Value changes call <code>handle.update(input)</code>, or call a returned function and run the handler again. Hiding or removing <code>el</code> calls <code>handle.destroy()</code> or that function. ClayJS treats what the handler draws inside <code>el</code> like a paint, leaving it out of comparisons, undo and merges.</p>
+<p>For a chart, map or editor, <code>mount:NAME=&quot;INPUT&quot;</code> runs <code>Sap.mounts.NAME(el, input)</code> once <code>el</code> is on the page and shown (<code>undefined</code> with no value; <code>Sap.mounts</code> holds these handlers, while <code>Sap.mount(root)</code> starts an app root). When a handler first starts on an empty element (no child elements and no text), SapJS marks <code>el</code> with <code>sap-mounted</code>, and everything inside is then the handler&#39;s drawing. The saved file holds that drawing with the <code>sap-mounted</code> mark, and on the next open SapJS empties a marked element before the handler&#39;s first call, so the handler draws from nothing and the drawing never doubles. An element that has authored children when the handler first starts (a <code>&lt;canvas&gt;</code>, a <code>&lt;template&gt;</code>, a placeholder) keeps them: SapJS never empties it, and the handler receives them. Such a handler should replace what it draws rather than append to it. An element inside a <code>clay=&quot;freeze&quot;</code> or <code>no-save</code> region is never marked and never emptied. Value changes call <code>handle.update(input)</code>, or call a returned function and run the handler again. Hiding or removing <code>el</code> calls <code>handle.destroy()</code> or that function. ClayJS leaves changes inside a marked element (and any other <code>mount:</code> element that holds no records, binds, controls, scopes, <code>use</code>, <code>each</code> or <code>detail</code>) out of comparisons, undo, merges and autosave with no extra markup. If <code>el</code> holds records, binds, controls, scopes, <code>use</code>, <code>each</code> or <code>detail</code>, SapJS keeps its inside as the file&#39;s, never marks or empties it, and changes there are edits. Wrapping <code>el</code> in <code>clay=&quot;freeze&quot;</code> stays supported as an opt in when the file should keep what it held on open instead of the tab&#39;s drawing, and is never required.</p>
 <h3 id="saving-at-rest"><a class="anchor" href="#saving-at-rest">#</a>Saving at rest</h3>
 <p>When ClayJS saves, full SapJS (<code>sap.js</code>, not the core ClayJS loads by itself) paints the copy being saved as a fresh open would show it, leaving the open tab unchanged. On that copy, <code>transient</code> fields read their defaults, unsaved controls match their attributes (empty when none), <code>from:</code> fields read their rest values (<code>url()</code> and <code>storage()</code> defaults; other built in sources&#39; first values), closed <code>detail=</code> panels paint with an empty record, and <code>detail</code> dialogs close. A tab already at rest skips this pass.</p>
 <p>Searches, filters, sorts, open accordions, open records, and <code>show=</code> on saved records reading a <code>transient</code> field never reach the file (<code>each=</code> stays usual for lists people do not drag). Do not add <code>clay=&quot;freeze&quot;</code> for these, <code>&lt;dialog detail&gt;</code> or <code>detail=</code> panels.</p>
@@ -464,7 +484,7 @@
 <li>SapJS uses the ClayJS mutation hub, the single watcher ClayJS keeps for page changes. So its own paints never start an autosave and never enter the undo history.</li>
 <li>A live sync merge, an undo and a redo each run a full pass. After a merge the pass runs before ClayJS records any baseline.</li>
 <li>ClayJS treats what a paint writes as derived, so comparisons, the dirty check, undo and merges leave it out (<a href="https://clayjs.com/guide.md">ClayJS guide 7.11</a>).</li>
-<li>ClayJS loads the SapJS core by itself on any page with a <code>[sap]</code> root: records and paints, without <code>calc:</code>, <code>each</code>, <code>detail</code>, <code>use</code>, <code>from:</code>, <code>mount:</code>, <code>effect</code>, <code>invalid</code>, the actions and <code>Sap(el)</code>. Those halt with <code>E50</code>, which names full SapJS. Add the <code>sap.js</code> tag for them; the markup stays the same, and full SapJS takes the page over from the core.</li>
+<li>ClayJS loads the SapJS core by itself on any page with a <code>[sap]</code> root: records and paints, without <code>calc:</code>, <code>each</code>, <code>detail</code>, <code>use</code>, <code>bind:</code> on a <code>use</code> host, <code>with:</code>, <code>from:</code>, <code>mount:</code>, <code>effect</code>, <code>invalid</code>, the actions and <code>Sap(el)</code>. Those halt with <code>E50</code>, which names full SapJS. Add the <code>sap.js</code> tag for them; the markup stays the same, and full SapJS takes the page over from the core.</li>
 <li>ClayJS mounts SapJS in a boot phase, after <code>clay=&quot;freeze&quot;</code> regions record their markup and visitor drafts restore, and the boot baseline settles on the painted page.</li>
 <li>A route change from the ClayJS router fires <code>clay:route</code>, and SapJS runs a pass on it.</li>
 <li><code>confirm=</code> uses <code>clay.confirm</code> when the <code>clay-ui.js</code> satellite is loaded. A satellite is an optional ClayJS script loaded beside <code>clay.js</code>.</li>
@@ -680,9 +700,9 @@ clay.ready.then(() =&gt; {
 <td>declare it on the record, or with <code>state=</code> on that scope</td>
 </tr>
 <tr>
-<td><code>E61</code> on <code>&lt;template name&gt;</code>, and SapJS does not draw it</td>
-<td>the template would keep a saved value inside the drawn copy (<code>persist</code>, editable text with no <code>bind</code>, <code>items=</code>, a saved inner <code>state=</code> or <code>bind</code>, or <code>use</code> with saved fields)</td>
-<td>declare saved fields in <code>state=</code> on <code>&lt;template name&gt;</code> or on the host, <code>bind</code> editable text to a host field, or mark inner fields <code>transient</code></td>
+<td><code>E61</code> on a <code>use=</code> host or <code>each=</code> list, and SapJS draws nothing there</td>
+<td>the drawn template or <code>each=</code> row would keep a saved value inside itself (<code>persist</code>, editable text with no <code>bind</code>, <code>items=</code>, <code>item</code>, a saved <code>state=</code> or inner <code>bind</code>, or <code>use</code> whose saved fields are not given with <code>bind:</code> or <code>with:</code>)</td>
+<td>mark row or inner fields <code>:transient</code>, keep saved values on the record or <code>use</code> host (<code>bind</code> or <code>bind:</code>), or pass widget fields with <code>with:</code></td>
 </tr>
 <tr>
 <td><code>E60</code> on a <code>use=</code> host</td>
@@ -692,7 +712,7 @@ clay.ready.then(() =&gt; {
 <tr>
 <td><code>E65</code> on a <code>use=</code> host</td>
 <td>the host holds content of its own, which the template would draw over</td>
-<td>empty the host, and pass values as attributes on the host</td>
+<td>empty the host, and pass values as attributes, <code>bind:</code> or <code>with:</code> on the host</td>
 </tr>
 <tr>
 <td>typing in a view row changes nothing in the file</td>

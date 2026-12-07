@@ -31,10 +31,11 @@ Classic script tag, auto-mounts every `[sap]` root on load:
 <script src="https://cdn.jsdelivr.net/npm/@panphora/sapjs/dist/sap.min.js"></script>
 ```
 
-The bundle is an IIFE, about 59 KB minified (20 KB gzipped). Do not add `type="module"` to that tag. Pin a
-version with `@panphora/sapjs@0.5.0` (or `@0.5`) in the URL. The same file is on unpkg at
-`https://unpkg.com/@panphora/sapjs/dist/sap.min.js`, and the site serves it at
-`https://saphtml.com/dist/sap.min.js`. Unminified: `dist/sap.js`.
+The bundle is an IIFE, 109 KB minified (38 KB gzipped); the core build
+`dist/sap-core.min.js` is 55 KB minified (20 KB gzipped). Do not add `type="module"` to
+that tag. Pin a version with `@panphora/sapjs@0.5.0` (or `@0.5`) in the URL. The same
+file is on unpkg at `https://unpkg.com/@panphora/sapjs/dist/sap.min.js`, and the site
+serves it at `https://saphtml.com/dist/sap.min.js`. Unminified: `dist/sap.js`.
 
 As a module:
 
@@ -112,10 +113,11 @@ resolution and scheduling all stop at the root. A page may hold any number of ro
 
 The root's `id`, or the value of `sap=` when there is no id, names the app in diagnostics.
 
-`Sap.mount(rootOrSelector)` mounts a root added after load and returns its app record;
-already-mounted roots are returned unchanged. `Sap.mount()` with no argument rescans the
-document and returns the newly mounted records. A `[sap]` root injected into the page later
-is picked up automatically by the mutation bridge.
+`Sap.mount(rootOrSelector)` starts an app on a `[sap]` root added after load and returns
+its app record; mounted roots are returned unchanged. `Sap.mount()` with no argument
+rescans the document and returns the newly mounted records. `Sap.mounts` is separate: it
+is the object of element handlers that `mount:NAME` attributes call. A `[sap]` root
+injected into the page later is picked up automatically by the mutation bridge.
 
 ## Declaring state
 
@@ -522,7 +524,8 @@ Built in: `usd`, `usd2`, `pct`, `pct1`, `int`, `num`, `num2`, `compact`, `date`,
 | `clock` | milliseconds become `1:35.4` |
 
 All the numeric formats throw `E22` on `NaN` or `Infinity` instead of painting "NaN".
-Register your own, which is the library's only extension point:
+Register your own format (`Sap.sources`, `Sap.mounts` and `Sap.use` extend sources,
+element mounts and plugins):
 
 ```js
 Sap.formats.eur = (n) => "EUR " + Number(n).toFixed(2);
@@ -618,10 +621,17 @@ a sorted, filtered or grouped copy of those records, without changing them:
 - Inside a row, `item` is the array element, and `state` in both paints and click actions
   is the nearest scope: the scope around the list, or a `scope` on or inside the row. A
   bare `scope` on the `<template>` root element gives every drawn row its own state. Its
-  `state=` fields live on the row element; declare them `:transient` to keep them out of
-  the file. They follow the row through a reorder and end when the row leaves the list,
-  and a `bind` in such a row still edits the record as before. A `bind` inside a `scope`
-  that sits inside the row belongs to that scope.
+  `state=` fields must be `:transient`, and any value that must be saved belongs on the
+  record (`bind` a record field, or link a widget with `bind:`). Those `:transient` fields
+  follow the row through a reorder and end when the row leaves the list, and a `bind` in
+  such a row still edits the record. A `bind` inside a `scope` that sits inside the row
+  belongs to that scope (mark the field or control `transient`).
+- Rows keep no saved values, because sapjs draws a row again from its template whenever
+  its record comes back after a filter clears, a merge, or a template change. sapjs
+  refuses a row template with `E61` and draws no rows for that list when the row holds a
+  saved `state=` field on its root or inside it, `items=`, `item`, `persist`, editable
+  text with no `bind`, or a `use` widget whose saved fields are not given with `bind:` or
+  `with:`.
 - **A row that stands for a record is editable.** When the element is a row of an `items=`
   list, a `bind` or `set:` for a field that record owns (through `bind`, `state=` or
   `items=`) reads from the record and writes through to it. Any other field resolves where
@@ -733,26 +743,74 @@ and `use="NAME"` on a host element draws a copy of that root inside the host.
   the host or around it. A template that would keep a saved value inside the drawn copy
   is error `E61`, and sapjs does not draw it. That covers a saved `state=` field, a
   `bind` inside a scope of its own without `transient`, `persist`, editable text with no
-  `bind`, a saved list (`items=`), and `use` of a template that has saved fields. An
-  editable element with a `bind` (such as `<h2 bind="title" contenteditable>`) shows and
-  edits the host's field, like an input. Unsaved (`:transient`) fields inside the
-  template are fine.
+  `bind`, a saved list (`items=`), and `use` of a template whose saved fields are not
+  given with `bind:` or `with:`. An editable element with a `bind` (such as
+  `<h2 bind="title" contenteditable>`) shows and edits the host's field, like an input.
+  Unsaved (`:transient`) fields inside the template are fine.
 - `each="EXPR" use="NAME"` draws every row from the named template, with no `<template>`
-  inside the `each=` element. When that template has `state=`, every row gets its own
-  scope with those fields. A template can use itself through `each`, so data shaped
-  like a tree (JSON with `children`) draws to any depth.
-- Errors, none of which halts the app: `E60` no template has that name (with a
-  did-you-mean; the host keeps what it holds); `E61` a bad template (not one element
-  root, or it would keep a saved value inside the drawn copy); `E62` two templates with
-  one name; `E63` a template draws itself through `use` hosts, or `each` with `use`
-  nests deeper than 100 levels; `E65` the host holds content of its own, which the
-  template would draw over; `E66` `use` on a saved row, a saved list, a `detail=` panel,
-  the app root, or an element that cannot hold a drawn copy such as `<input>`,
+  inside the `each=` element. When that template has `:transient` `state=` fields, every
+  row gets its own scope with those fields (saved fields on an `each` row fail with
+  `E61`). A template can use itself through `each`, so data shaped like a tree (JSON with
+  `children`) draws to any depth.
+- Errors, none of which halts the app: `E60` no template has that name (with a close
+  match; the host keeps what it holds); `E61` a bad template (not one element root, or a
+  drawn template or `each=` row would keep a saved value inside itself); `E62` two
+  templates with one name; `E63` a template draws itself through `use` hosts, or `each`
+  with `use` nests deeper than 100 levels; `E65` the host holds content of its own, which
+  the template would draw over; `E66` `use` on a saved row, a saved list, a `detail=`
+  panel, the app root, or an element that cannot hold a drawn copy such as `<input>`,
   `<textarea>` or `<img>` (put it on an element inside, or on a `<div>` or `<span>`).
-- `use` is full sapjs. In the sapjs core that clayjs loads by itself, `use` halts with
-  `E50`.
-- Not in this version: passing a value from outside other than as an attribute on the
-  host, and slots that place author content inside a host.
+- `use`, `bind:` and `with:` are full sapjs. In the sapjs core that clayjs loads by
+  itself, they halt with `E50`.
+- Not in this version: slots that place author content inside a host.
+
+### Widget inputs
+
+A `use` host gives its template's declared `state=` fields values in three ways: a fixed
+attribute on the host (`max="5"`), `bind:FIELD="outerField"`, or
+`with:FIELD="expression"`.
+
+```html
+<template name="stepper" state="data-value:num=0 max:num=99">
+  <span>
+    <button set:value="Math.min(state.value + 1, state.max)">+</button>
+    <b text="state.value">2</b>
+  </span>
+</template>
+
+<main sap state="nights:num=2 limit:num=14">
+  <span use="stepper" bind:value="nights" with:max="state.limit"></span>
+  <span use="stepper" bind="nights"></span>
+</main>
+```
+
+- `bind:FIELD="outerField"` links `FIELD` to `outerField` around the host in both
+  directions: on the row's record (a saved row, or the record an `each=` row shows) when
+  that record has the field, else on the scope around the host. Writes inside the widget
+  (`set:`, a bound control, `Sap(el)`) write `outerField`. The value saves once, in
+  `outerField`, and the host keeps no attribute for it.
+- Bare `bind="outerField"` on a `use` host is the short form of `bind:value="outerField"`.
+  Declare that field as `data-value` in `state=` (`value` is a global HTML attribute name
+  and halts with `E06`); expressions still read `state.value`. A widget can pass its own
+  linked field on to an inner widget: `<span use="stepper" bind:value="value">` inside a
+  template that declares `data-value`.
+- `with:FIELD="expression"` computes a read only value on every pass in the caller's scope
+  (`state` and `item` keep their meaning at the host's position). It can pass an array or
+  an object, read `calc:` fields, and is never saved. Writing to it inside the widget
+  reports `E68` and changes nothing.
+- A value an input gives takes the template's declared type and default: `bind:value`
+  linked to a field holding the text `"4"` arrives in a `:num` field as the number `4`,
+  and a `with:` expression that gives `undefined` arrives as the template's default.
+- `FIELD` must be declared in the template's `state=`. HTML lowercases attribute names, so
+  `bind:startDate` arrives as `bind:startdate` and matches the template's field without
+  case. `attr:` on a host is a paint, never an input.
+- Errors, none of which halts the app: `E67` an input names a field the template does not
+  declare (with a close match), `bind:` or `with:` sits on an element without `use`, a
+  `bind:` value is not a field name, or `bind:` (or bare `bind`) names a field nothing
+  around the host has (no scope, row or app declares it, and no control binds it, with a
+  close match); `E68` write inside the widget to a `with:` field (nothing changes); `E69`
+  one field is given twice on one host (a fixed attribute and `bind:` or `with:`, or two
+  inputs).
 
 ## Sources and mounts
 
@@ -814,14 +872,28 @@ shown.
   `initial`. `start(push)` begins the work, calls `push(value)` with each new value, and
   returns a function that stops it. `set(value)` is optional and makes the field writable.
 - `mount:NAME="INPUT"` on any element runs `Sap.mounts.NAME(el, input)` once the element
-  is on the page and shown (`mount:NAME` with no value passes `undefined`). Use it for a
-  chart, a map or an editor. When the input changes (compared by value, so a new array
-  with the same items is no change), sapjs calls `handle.update(input)` on what the
-  handler returned, or, when the handler returned a function, calls that function and
-  runs the handler again. When the element is hidden or leaves the page, sapjs calls
-  `handle.destroy()` or the returned function.
-- What a `mount:` handler draws inside its element is treated like what a paint writes:
-  clayjs leaves it out of comparisons, undo and merges.
+  is on the page and shown (`mount:NAME` with no value passes `undefined`; `Sap.mounts`
+  holds these handlers, while `Sap.mount(root)` starts an app root). Use it for a chart, a
+  map or an editor. When a handler first starts on an empty element (no child elements and
+  no text), sapjs marks `el` with `sap-mounted`, and everything inside is then the
+  handler's drawing. The saved file holds that drawing with the `sap-mounted` mark, and on
+  the next open sapjs empties a marked element before the handler's first call, so the
+  handler draws from nothing and the drawing never doubles. An element that has authored
+  children when the handler first starts (a `<canvas>`, a `<template>`, a placeholder)
+  keeps them: sapjs never empties it, and the handler receives them. Such a handler should
+  replace what it draws rather than append to it. An element inside a `clay="freeze"` or
+  `no-save` region is never marked and never emptied. When the input changes (compared by
+  value, so a new array with the same items is no change), sapjs calls
+  `handle.update(input)` on what the handler returned, or, when the handler returned a
+  function, calls that function and runs the handler again. When the element is hidden or
+  leaves the page, sapjs calls `handle.destroy()` or the returned function.
+- clayjs leaves changes inside a marked element (and any other `mount:` element that holds
+  no records, binds, controls, scopes, `use`, `each` or `detail`) out of comparisons,
+  undo, merges and autosave with no extra markup. An element whose inside holds records,
+  binds, controls, scopes, `use`, `each` or `detail` keeps its inside as the file's:
+  sapjs never marks or empties it, and its changes are edits. `clay="freeze"` around a
+  `mount:` element stays supported as an opt in so the file keeps what it held on open
+  instead of the tab's drawing, and is never required.
 - `effect=` stays for one line side effects with no cleanup.
 - Errors, none of which halts the app: `E70` `from:` is not a source, or sits on an
   element that is not a scope. `E71` is a write to a source that cannot be written. `E72`
@@ -973,22 +1045,27 @@ in the box but never reaches the state tree.
 
 | Call | Behaviour |
 |---|---|
-| `Sap(elOrSelector)` | live write-through proxy onto the owning scope or row, or `null` |
-| `Sap.mount(rootOrSelector)` | mount one root and return its record; no argument rescans the document |
+| `Sap(elOrSelector)` | live proxy onto the owning scope or row that reads and writes through the DOM, or `null` |
+| `Sap.mount(rootOrSelector)` | start an app on one `[sap]` root and return its record, or rescan `document` when called with no argument (distinct from `Sap.mounts`) |
 | `Sap.refresh()` | one synchronous pass over every connected app |
+| `Sap.flush()` | deliver pending DOM mutations, run queued passes now, and flush installed plugins; returns `null`, or a promise when a plugin flushes asynchronously |
 | `Sap.batch(label, fn)` | run `fn`, then commit it as one labelled undo entry when the platform's undo is present |
 | `Sap.formats` | the format registry, extend it with `Sap.formats.name = fn` |
-| `Sap.config({ formats })` | same, as a config object; returns `Sap` |
-| `Sap.status()` | machine-readable twin of the mount line |
+| `Sap.sources` | the source registry for `from:FIELD` (`url`, `storage`, `now`, `json`, `task` built in); extend with `Sap.sources.name = (...args) => ({ initial, rest, start, set })` |
+| `Sap.mounts` | the handler object for `mount:NAME` attributes (`Sap.mounts.name = (el, input) => handle`), distinct from `Sap.mount(root)` |
+| `Sap.config({ formats, sources, mounts })` | register formats, sources and `mount:` handlers from one object; returns `Sap` |
+| `Sap.use(pluginOrName)` | install a plugin definition object now (returning its API or `null`, throwing if refused), or load a plugin by name (returning a promise) |
+| `Sap.plugins` | plugin host (`declare`, `load`, `ready`, `has`, `status`, `retry`, `base`, `loader`, `retryDelays`) |
+| `Sap.atRest(target)` | paint a copy (an element or a `document` copy, never the live page) in place as a fresh open would show it, and return `target` |
+| `Sap.status()` | JSON twin of the mount line |
 | `Sap.report()` | every error and warning as JSON |
 | `Sap.why(el, field?)` | log how a field resolves: attributes, scope snapshot, serialization note |
 | `Sap.debug(true)` | log a header for every pass with the trigger and the write count |
-| `Sap.doctor()` | full-page audit, returns an array of findings |
-| `Sap.atRest(copy)` | paint an element or `document` clone at rest in place and return it, for hosts saving without clayjs; never call on the live page |
+| `Sap.doctor()` | page audit, returns an array of findings |
 | `Sap.version` | the engine version string |
-| `Sap.serializeControlToAttributes(el)` | mirror one control's live state into attributes, live and cursor-safe |
+| `Sap.serializeControlToAttributes(el)` | mirror one control's live state into attributes, live and cursor safe |
 | `Sap.finalizeControlForSave(target, source?)` | mirror for a save, resolving a textarea's `data-value` into `textContent` |
-| `Sap.rehydrateControlFromAttributes(el)` | load-time inverse for a textarea carrying `data-value` |
+| `Sap.rehydrateControlFromAttributes(el)` | load time inverse for a textarea carrying `data-value` |
 
 `Sap.batch(label, fn)` throws if `fn` is not a function, and throws if `fn` returns a
 promise; the batch must be synchronous.
@@ -1090,11 +1167,14 @@ code degrades per element, and the rest of the app keeps running.
 | `E42` | an `each=` container lacks one `<template>` with exactly one element root | no |
 | `E43` | a `bind` in an `each=` row matches no field of the row's record or of the scope the list is drawn in | no |
 | `E60` | `use` names a template that does not exist, with a did-you-mean; the host keeps what it holds | no |
-| `E61` | a `<template name>` lacks a single element root or would keep a saved value inside the drawn copy; sapjs does not draw it | no |
+| `E61` | a `<template name>` lacks a single element root, or a drawn template or `each=` row would keep a saved value inside itself; sapjs draws nothing for that host or list | no |
 | `E62` | two `<template name>` elements have the same name | no |
 | `E63` | a template draws itself through `use` hosts, or `each` with `use` nests deeper than 100 levels | no |
 | `E65` | a `use` host holds content of its own, which the template would draw over | no |
 | `E66` | `use` on a saved row, a saved list, a `detail=` panel, the app root, or an element that cannot hold a drawn copy such as `<input>`, `<textarea>` or `<img>`; put it on an element inside, or on a `<div>` or `<span>` | no |
+| `E67` | a widget input names a field the template does not declare (with a close match), `bind:` or bare `bind` on a `use` host names a field nothing around the host has (no scope, row or app declares it, and no control binds it, with a close match), `bind:` or `with:` sits on an element without `use`, or a `bind:` value is not a field name | no |
+| `E68` | write inside a widget to a field given by `with:`; nothing changes | no |
+| `E69` | one widget field is given twice on one `use` host (a fixed attribute and `bind:` or `with:`, or two inputs) | no |
 | `E70` | `from:` is not a source, or sits on an element that is not a scope | no |
 | `E71` | write to a source that cannot be written (`now`, `json`, `task`, or a custom source without `set`) | no |
 | `E72` | a `from:` field is also declared on the same scope with `state=` or `calc:` | no |

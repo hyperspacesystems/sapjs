@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sapjs: reactive HTML, no build, no virtual DOM</title>
-<meta name="description" content="Add reactivity to plain HTML with attributes. No build step, no virtual DOM, no state object. sapjs rebuilds from the live DOM on every change, in about 20 KB gzipped.">
+<meta name="description" content="Add reactivity to plain HTML with attributes. No build step, no virtual DOM, no state object. sapjs rebuilds from the live DOM on every change, in 38 KB gzipped.">
 <link rel="canonical" href="https://saphtml.com/demos.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="sap">
@@ -1021,7 +1021,7 @@
   <p class="lead">"The file you save is the app" is true for structure and authored values: the markup, the rows, a contenteditable's text. There is one honest nuance for <em>typed</em> form values, and one attribute that handles it.</p>
 
   <h3>What survives a save, and what needs help</h3>
-  <p>When a user types into an <code class="mono">&lt;input&gt;</code>, sap updates the control's live <code class="mono">.value</code> and recomputes, but it does <b>not</b> copy that into the saved <code class="mono">value=</code> attribute. Only a programmatic write (<code class="mono">Sap(el).x = v</code>, <code class="mono">set:</code>, a reset, a projection) mirrors back to the attribute. So a plain "save the DOM" keeps everything you authored, plus contenteditable text, but misses values the user typed and never wrote through code.</p>
+  <p>When a user types into an <code class="mono">&lt;input&gt;</code>, sap updates the control's live <code class="mono">.value</code> and recomputes, but it does <b>not</b> copy that into the saved <code class="mono">value=</code> attribute. A programmatic write (<code class="mono">Sap(el).x = v</code>, <code class="mono">set:</code>, a reset, a projection) mirrors back to the attribute when a row, <code class="mono">state=</code> or <code class="mono">persist</code> saves the control. A plain control that no <code class="mono">state=</code> declares stays in the tab unless it carries <code class="mono">persist</code>. So a plain "save the DOM" keeps everything you authored, plus contenteditable text, but misses values the user typed and never wrote through code.</p>
   <p>On Hyperclay, the <code class="mono">[persist]</code> attribute closes that gap: it syncs a control's live value into its serializable attribute on every keystroke, so the typed value lands in the saved file. The rule of thumb: <b><code class="mono">bind</code> is reactivity; <code class="mono">[persist]</code> is durability.</b> Put <code class="mono">persist</code> on any user-editable control whose value must survive a reload.</p>
 
   <div class="note">
@@ -1048,7 +1048,7 @@
   <div class="demo" data-demo="transient-savedhtml">
     <div class="demo-head">
       <h3>Show saved HTML</h3>
-      <p>Type in the search box (the readout proves the app reads it live), then click <b>Show saved HTML</b>. It dumps the live <code>outerHTML</code>: the transient fields have <em>no</em> <code>value</code>/<code>checked</code> at all. Click <b>Set City via Sap(el)</b> to watch a programmatic write mirror into the attribute.</p>
+      <p>Type in the search box (the readout proves the app reads it live), then click <b>Show saved HTML</b>. It dumps the live <code>outerHTML</code>: the transient fields have <em>no</em> <code>value</code>/<code>checked</code> at all. A plain control that no <code>state=</code> declares stays in the tab unless it carries <code>persist</code>. City carries <code>persist</code>, so typing in it or clicking <b>Set City via Sap(el)</b> mirrors the new value into the attribute.</p>
     </div>
     <div class="demo-grid"><div class="live"></div><pre class="code"></pre></div>
     <div class="savedbar">
@@ -1215,17 +1215,23 @@
     <tr><td><code>state="a b:num c:bool d=x"</code></td><td>Attribute-carried fields. Bare = string, <code>:num</code>, <code>:bool</code>, <code>name=default</code>.</td></tr>
     <tr><td><code>bind="field"</code></td><td>Two-way bind on a control or text leaf. The control type is the value contract.</td></tr>
     <tr><td><code>items="name"</code></td><td>A list field; <code>[item template]</code> child is the row prototype, cloned by add.</td></tr>
-    <tr><td><code>scope="name"</code></td><td>A nested state object, read as <code>state.name</code> from the parent.</td></tr>
+    <tr><td><code>scope="name"</code> / <code>scope</code></td><td>A nested state object, read as <code>state.name</code> from the parent. Bare <code>scope</code> makes an unnamed scope with its own fields.</td></tr>
+    <tr><td><code>from:FIELD="source"</code></td><td>Give a scope a live field from a source (<code>url</code>, <code>storage</code>, <code>now</code>, <code>json</code>, <code>task</code>); never saved in the file.</td></tr>
+    <tr><td><code>use="name"</code></td><td>Draw <code>&lt;template name="name"&gt;</code> inside a host scope, or draw every row of an <code>each</code> list.</td></tr>
+    <tr><td><code>bind:FIELD="outer"</code></td><td>On a <code>use</code> host, link a widget field to a field around the host in both directions. Bare <code>bind="outer"</code> links <code>value</code> (declared as <code>data-value</code>).</td></tr>
+    <tr><td><code>with:FIELD="expr"</code></td><td>On a <code>use</code> host, pass a read only value computed on every pass in the caller's scope.</td></tr>
     <tr><td><code>transient</code></td><td>Keep this control out of the saved file (search boxes, passwords).</td></tr>
   </table>
 
   <h3 style="margin:18px 0 6px; font-size:15px; color:var(--muted)">Compute &amp; paint</h3>
   <table class="ref">
     <tr><td><code>calc:name="expr"</code></td><td>Computed field on the nearest scope, ordered by dependency. Cycles hard-error.</td></tr>
+    <tr><td><code>each="expr"</code></td><td>Draw a keyed view of any array from an inner <code>&lt;template&gt;</code> or <code>use="name"</code>, saved in the file with <code>sap-drawn</code>.</td></tr>
     <tr><td><code>text</code> / <code>text:FMT</code></td><td>Paint textContent, optionally formatted (<code>usd</code>, <code>pct</code>, <code>int</code>, <code>date</code>, <code>clock</code>…).</td></tr>
     <tr><td><code>show="expr"</code></td><td>Toggle the native <code>hidden</code> attribute.</td></tr>
     <tr><td><code>attr:NAME="expr"</code></td><td>Paint an attribute. Native booleans (<code>disabled</code>…) toggle by presence.</td></tr>
     <tr><td><code>class:NAME</code> / <code>css:NAME</code></td><td>Toggle a class / write a <code>--NAME</code> custom property.</td></tr>
+    <tr><td><code>mount:NAME="expr"</code></td><td>Run <code>Sap.mounts.NAME(el, input)</code> while the element is on the page and shown (charts, maps, editors).</td></tr>
     <tr><td><code>effect="stmt"</code></td><td>A statement run after each paint: charts, <code>document.title</code>, third-party sync.</td></tr>
     <tr><td><code>invalid="expr"</code></td><td>Truthy string → <code>setCustomValidity</code>; gates native form submission.</td></tr>
   </table>
@@ -1246,9 +1252,12 @@
   <table class="ref">
     <tr><td><code>Sap(el)</code></td><td>Live write-through proxy onto the scope or row that owns <code>el</code>. Verbs: <code>$add</code>, <code>$remove</code>, <code>$move</code>, <code>$reset</code>.</td></tr>
     <tr><td><code>Sap.refresh()</code></td><td>Run one synchronous pass. Set state, refresh, then read the painted DOM on the next line.</td></tr>
-    <tr><td><code>Sap.mount(root?)</code></td><td>Mount a root added after load, or rescan all <code>[sap]</code>. Already-mounted roots are skipped.</td></tr>
+    <tr><td><code>Sap.mount(root?)</code></td><td>Start an app on a <code>[sap]</code> root added after load, or rescan all <code>[sap]</code>. Mounted roots are skipped.</td></tr>
     <tr><td><code>Sap.batch(label, fn)</code></td><td>Run a bulk mutation; with Hyperclay undo present, label it as one undo entry.</td></tr>
-    <tr><td><code>Sap.formats.x</code> / <code>Sap.config({formats})</code></td><td>Register a custom text format.</td></tr>
+    <tr><td><code>Sap.formats.x</code> / <code>Sap.config(...)</code></td><td>Register a custom text format (<code>Sap.config</code> also accepts <code>sources</code> and <code>mounts</code>).</td></tr>
+    <tr><td><code>Sap.sources.x</code></td><td>Register a custom source for <code>from:FIELD</code> attributes.</td></tr>
+    <tr><td><code>Sap.mounts.x</code></td><td>Register a handler <code>(el, input) =&gt; handle</code> for <code>mount:NAME</code> elements (distinct from <code>Sap.mount</code>).</td></tr>
+    <tr><td><code>Sap.atRest(copy)</code></td><td>Paint an element or <code>document</code> copy as a fresh open would show it, for hosts saving without ClayJS. Never call on the live page.</td></tr>
     <tr><td><code>Sap.status()</code> / <code>report()</code> / <code>why(el)</code> / <code>doctor()</code></td><td>Inspect a mounted app: status twin · error list · field resolution · full-page audit (section 07).</td></tr>
   </table>
 
