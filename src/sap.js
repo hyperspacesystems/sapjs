@@ -32,8 +32,9 @@ registerFullFeatures();
 
 addLintCheck((el, halt, claimed) => {
   for (const a of el.attributes) {
-    // On an element with use, bind:FIELD is a widget input, not the Svelte spelling.
-    if (a.name.startsWith("bind:") && isUseHost(el)) continue;
+    // bind:FIELD is a widget input (use.js reports it off an element with use), not the
+    // Svelte spelling.
+    if (a.name.startsWith("bind:")) continue;
     const teach = teachForAttr(a.name);
     if (!teach) continue;
     halt("E01", el, {

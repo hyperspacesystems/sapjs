@@ -473,7 +473,7 @@
     <script type="text/html">
       <main sap>
         <label>Search (transient) <input type="search" bind="q" transient placeholder="type here, never saved…"></label>
-        <label>City (persisted, authored value) <input bind="city" value="Lisbon"></label>
+        <label>City (persisted, authored value) <input bind="city" value="Lisbon" persist></label>
         <label class="inline"><input type="checkbox" bind="vip" transient> VIP (transient)</label>
         <label class="inline"><input type="checkbox" bind="active" checked> Active (persisted)</label>
         <button type="button" onclick="Sap(this).city = 'Madrid'" style="margin-top:8px">Set City via Sap(el) → mirrors</button>

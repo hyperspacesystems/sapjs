@@ -16,16 +16,19 @@
 // by the full build). Raised to 4,520 for widget inputs and the final review fixes (measured
 // 4,488): a bind on a use host is an input, not a control; a write never mirrors a field that is
 // unsaved; persist on an unsaved field is E34; a detail panel's options and bound text are painted;
-// what a mount: handler draws is never an edit; E67 to E69 (318 bytes).
+// what a mount: handler draws is never an edit; E67 to E69 (318 bytes). Raised to 4,800 for the
+// second review's fixes (measured 4,781): a per-tab control keeps its authored attributes, a
+// link reads and writes where a set: at the host would, show-when follows a widget input, a
+// scope inside a widget passes the widget's fields up, and the sap-mounted marker (261 bytes).
 
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { gzipSync } = require("node:zlib");
 
 const CORE_0_7_1 = 15762;
-const CEILING = 4520;
+const CEILING = 4800;
 
-test("the core build has grown by no more than 4,520 gzipped bytes over 0.7.1", () => {
+test("the core build has grown by no more than 4,800 gzipped bytes over 0.7.1", () => {
   const size = gzipSync(readFileSync(join(__dirname, "..", "dist", "sap-core.min.js")), { level: 9 }).length;
   expect(size - CORE_0_7_1).toBeGreaterThan(0);
   expect(size - CORE_0_7_1).toBeLessThanOrEqual(CEILING);

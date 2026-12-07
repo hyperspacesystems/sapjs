@@ -59,12 +59,16 @@ function paintRoot(root, lint) {
   for (const panel of root.querySelectorAll("[detail]")) {
     if (!panel._sapEmptied) continue;
     // A composer keeps its authored default: it shows no record.
-    for (const el of panel.querySelectorAll("[bind]")) if (isBindControl(el) && !isComposer(el) && !kept(el)) blankControl(el);
-    // A paint the empty record cannot work out keeps nothing of the last record.
-    for (const el of panel.querySelectorAll("[sap-error]")) {
-      if ([...el.attributes].some((a) => a.name === "text" || a.name.startsWith("text:"))) el.textContent = "";
-      el.removeAttribute("sap-error");
+    // Only the panel's own controls show the record; a scope or widget inside keeps its own.
+    for (const el of panel.querySelectorAll("[bind]")) {
+      if (isBindControl(el) && !isComposer(el) && !kept(el) && el.parentElement.closest("[detail], [scope], [use]") === panel) blankControl(el);
     }
+  }
+  // A paint the copy cannot work out keeps nothing of what the tab showed.
+  for (const el of root.querySelectorAll("[sap-error]")) {
+    if (kept(el)) continue;
+    if ([...el.attributes].some((a) => a.name === "text" || a.name.startsWith("text:"))) el.textContent = "";
+    el.removeAttribute("sap-error");
   }
   // The file holds a textarea's text, never the attribute it is kept in while editing.
   for (const ta of root.querySelectorAll("textarea[data-value]")) {

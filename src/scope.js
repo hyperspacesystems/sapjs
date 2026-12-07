@@ -38,9 +38,13 @@ function declOn(el, field) {
 }
 
 // A row's root scope and a use host hold only their declared fields: the binds inside
-// them are projections.
-function projects(el) {
-  return el._sapEachRow || isUseHost(el);
+// them are projections. A scope inside a drawn widget does the same for a field the
+// widget has; a bind of any other field there is the scope's own.
+function projects(el, field) {
+  if (el._sapEachRow || isUseHost(el)) return true;
+  if (!el._sapInDrawn) return false;
+  const host = el.parentElement && el.parentElement.closest("[use]:not([each])");
+  return !!host && declsOf(host).some((d) => d.name === field);
 }
 
 function declarerOf(fromEl, appRoot, field) {
@@ -79,7 +83,7 @@ export function holderOf(fromEl, appRoot, field) {
       const shown = holderOf(cur._sapDetailRow, appRoot, field);
       if (shown) return shown;
     }
-    const control = projects(cur) ? null : ownedBind(cur, field);
+    const control = projects(cur, field) ? null : ownedBind(cur, field);
     if (control && !isComposer(control)) return { control };
     const decl = declOn(cur, field);
     if (decl) return { el: cur, decl };
@@ -96,7 +100,7 @@ const fromOn = (el, field) => !!(el._sapFrom && el._sapFrom[field] && el.hasAttr
 // field in a bound control or a state= declaration.
 function rowScopeHolding(el, viewRow, field) {
   for (let cur = el; cur && cur !== viewRow.parentElement; cur = cur.parentElement) {
-    if ((cur.hasAttribute("scope") || isUseHost(cur)) && (fromOn(cur, field) || declOn(cur, field) || (!projects(cur) && ownedBind(cur, field)))) return cur;
+    if ((cur.hasAttribute("scope") || isUseHost(cur)) && (fromOn(cur, field) || declOn(cur, field) || (!projects(cur, field) && ownedBind(cur, field)))) return cur;
   }
   return null;
 }
@@ -176,7 +180,7 @@ export function createAccessor(runtime) {
   function readField(ctxEl, appRec, field) {
     // A control bound to a from: field shows the source; the source holds the value.
     if (fromOn(ctxEl, field)) return ctxEl._sapFrom[field].value;
-    const control = projects(ctxEl) ? null : ownedBind(ctxEl, field);
+    const control = projects(ctxEl, field) ? null : ownedBind(ctxEl, field);
     if (control) return carrierFor(control).read();
     const listEl = ownedItems(ctxEl, field);
     if (listEl) return rowsOf(listEl).map((r) => makeProxy(r, appRec, true));
@@ -195,10 +199,16 @@ export function createAccessor(runtime) {
   }
 
   // A linked input reads the field around the host now; a with: reads the last pass.
+  // A widget's linked field reads and writes where a set: of the outer field at the
+  // host would.
+  function linkTarget(held) {
+    return writeTargetFor(held.el.parentElement, held.input.outer);
+  }
+
   function inputValue(held, appRec, field) {
     if (held.input.kind === "link") {
-      const outer = contextElFor(held.el.parentElement);
-      if (outer) return readField(outer.ctxEl, appRec, held.input.outer);
+      const t = linkTarget(held);
+      return t ? t[held.input.outer] : undefined;
     }
     const snap = held.el._sapScope;
     return snap ? snap[field] : undefined;
@@ -237,8 +247,8 @@ export function createAccessor(runtime) {
         appRec.diag.error("E68", ctxEl, { attr: held.input.attr, problem: `"${field}" is given by ${held.input.attr}, which the widget only reads`, fix: `link it with bind:${held.input.field} to let the widget change it` });
         return;
       }
-      const outer = contextElFor(held.el.parentElement);
-      if (outer) writeField(outer.ctxEl, appRec, held.input.outer, value);
+      const t = linkTarget(held);
+      if (t) t[held.input.outer] = value;
       return;
     }
     if (held && held.control) {
@@ -381,6 +391,12 @@ export function createAccessor(runtime) {
     });
     for (const d of decls) {
       const value = declaredDefault(ctxEl, d);
+      // A widget's linked field resets the field it links to; a with: field is the caller's.
+      const input = isUseHost(ctxEl) && inputOn(ctxEl, d.name);
+      if (input) {
+        if (input.kind === "link") writeField(ctxEl, appRec, d.name, value);
+        continue;
+      }
       if (d.transient) writeTransient(ctxEl, d, value);
       else writeDeclared(ctxEl, d, value);
     }

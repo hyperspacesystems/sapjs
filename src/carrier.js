@@ -3,7 +3,7 @@
 
 import { serializeControlToAttributes } from "./control-serialize.js";
 import { regionSkipsSave } from "./platform.js";
-import { unsavedBind } from "./dom.js";
+import { unsavedBind, transientBind } from "./dom.js";
 
 function kindOf(el) {
   const tag = el.tagName;
@@ -89,12 +89,15 @@ function writeBy(el, kind, v) {
 // passwords) is never serialized: its value lives only in the live property, so
 // we strip the attributes instead of writing them.
 function mirror(el) {
-  if (unsavedBind(el)) {
+  if (el.hasAttribute("transient")) {
     el.removeAttribute("value");
     el.removeAttribute("checked");
     el.removeAttribute("data-value");
     return;
   }
+  // A control whose field is never saved keeps its authored attributes: they are its
+  // default, which a reset and a fresh open go back to.
+  if (unsavedBind(el) || (el.closest("[sap]") && transientBind(el))) return;
   // A no-save / frozen region is stripped from the saved file by the platform, so
   // writing the serializable attributes would only produce bytes that get deleted.
   // Skip the mirror there; the live control is untouched and stays reactive.

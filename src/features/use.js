@@ -5,7 +5,7 @@
 // shows the widget before any script runs. It is drawn again only when it is missing,
 // empty, or the template changed since the save.
 
-import { parseStateDecl, isUseHost, declsOf } from "../dom.js";
+import { parseStateDecl, isUseHost, declsOf, inputThrough, parseTyped, defaultRaw } from "../dom.js";
 import { drainPlans } from "../plan.js";
 import { didYouMean, setBeacon } from "../errors.js";
 import { compile, runWith } from "../compile.js";
@@ -173,6 +173,13 @@ export function rowProblem(pass, source, named) {
 
 // Why el would keep a saved value inside drawn insides, or null. Only the host keeps
 // values: unsaved (transient) fields are fine anywhere.
+// True when the named template el sits in declares field.
+function templateHolds(el, all, field) {
+  const root = el.getRootNode();
+  for (const t of all.values()) if (t.content === root) return templateDecls(t).some((d) => d.name === field);
+  return false;
+}
+
 function keptInside(el, all, rowRoot = null) {
   if (el.hasAttribute("items")) return "is a saved list (items=)";
   if (el.hasAttribute("item")) return "is a saved row (item)";
@@ -189,15 +196,20 @@ function keptInside(el, all, rowRoot = null) {
     return null;
   }
   if (el.hasAttribute("bind") && !el.hasAttribute("transient")) {
-    const scope = el.parentElement && el.parentElement.closest("[scope], [use]:not([each])");
-    // A bind under the root scope of a row of each shows the row's record.
-    if (scope && scope !== rowRoot) {
-      const field = el.getAttribute("bind");
-      // A bind on a from: field shows the source and keeps nothing.
+    // A bind belongs to the nearest scope around it that has its field; with none, it
+    // starts a saved field on the nearest scope. Under the root scope of a row of each,
+    // it shows the row's record.
+    const field = el.getAttribute("bind");
+    const SCOPE = "[scope], [use]:not([each])";
+    let first = null;
+    for (let scope = el.parentElement && el.parentElement.closest(SCOPE); scope; scope = scope.parentElement && scope.parentElement.closest(SCOPE)) {
+      if (scope === rowRoot) return null;
       if (scope.hasAttribute("from:" + field)) return null;
       const decl = parseStateDecl(scope.getAttribute("state") || "").find((d) => d.name === field);
-      if (!decl || !decl.transient) return `binds "${field}" in a scope of its own; add transient to the control`;
+      if (decl) return decl.transient ? null : `binds "${field}", which a scope in the row saves`;
+      first = first || scope;
     }
+    if (first && !templateHolds(el, all, field)) return `binds "${field}" in a scope of its own; add transient to the control`;
   }
   return null;
 }
@@ -301,11 +313,11 @@ function addInputs(pass, host, decls, obj, ctx) {
         continue;
       }
       const q = JSON.stringify(input.outer);
-      entry = compile(`item && typeof item === "object" && ${q} in item ? item.${input.outer} : state.${input.outer}`);
+      entry = compile(rowFirst(host, input.outer, ctx) ? `typeof item === "object" && ${q} in item ? item.${input.outer} : state.${input.outer}` : `state.${input.outer}`);
     } else {
       entry = compile(input.src);
     }
-    const c = { owner: obj, ownerEl: host, name: decl.name, entry, def: { name: decl.name, entry }, el: host, ctx, input: true, attr: input.attr };
+    const c = { owner: obj, ownerEl: host, name: decl.name, entry, def: { name: decl.name, entry }, el: host, ctx, input: true, attr: input.attr, settle: settler(diag, host, input, decl, ctx) };
     // Rows of each are drawn after the calcs ran, once every value around them is known.
     if (pass.calcsDone) inputNow(pass, c);
     else {
@@ -315,9 +327,42 @@ function addInputs(pass, host, decls, obj, ctx) {
   }
 }
 
+// What an input's value becomes in the widget: the template's type and default, as a
+// fixed attribute would give it. A link to a field nothing around the host has is E67.
+function settler(diag, host, input, decl, ctx) {
+  return (v) => {
+    if (input.kind === "link" && !(input.outer in ctx.state) && !(ctx.item && typeof ctx.item === "object" && input.outer in ctx.item)) {
+      const names = [];
+      for (const k in ctx.state) names.push(k);
+      diag.error("E67", host, {
+        attr: input.attr, expr: input.outer,
+        problem: `no field "${input.outer}" around this element`,
+        didYouMean: didYouMean(input.outer, names),
+        fix: "declare the field with state= on a scope around the element, or link a field that is there",
+      });
+    }
+    if (v === undefined) return parseTyped(defaultRaw(decl), decl.type);
+    return typeof v === "string" && decl.type && decl.type !== "string" ? parseTyped(v, decl.type) : v;
+  };
+}
+
+// True when a link reads the record of the row around the host first, as a bind there
+// would: no scope or widget between the host and the row holds the field.
+function rowFirst(host, outer, ctx) {
+  if (!ctx.item || typeof ctx.item !== "object") return false;
+  for (let cur = host.parentElement; cur; cur = cur.parentElement) {
+    const holds = declsOf(cur).some((d) => d.name === outer) || !!inputThrough(cur, outer);
+    if (cur.hasAttribute("item")) return true;
+    if (cur._sapEachRow) return !(cur.hasAttribute("scope") && holds);
+    if ((cur.hasAttribute("scope") || isUseHost(cur)) && holds) return false;
+    if (cur.hasAttribute("sap")) return false;
+  }
+  return false;
+}
+
 function inputNow(pass, c) {
   try {
-    c.owner[c.name] = runWith(c.entry, c.ctx.state, c.ctx.item, c.el, c.ctx.root);
+    c.owner[c.name] = c.settle(runWith(c.entry, c.ctx.state, c.ctx.item, c.el, c.ctx.root));
   } catch (err) {
     c.owner[c.name] = undefined;
     pass.app.diag.error("E24", c.el, { attr: c.attr, expr: c.entry.src, problem: String(err.message) });
@@ -362,7 +407,9 @@ export const useFeature = {
       if (scopeName) parentObj[scopeName] = obj;
       const own = declsOf(el);
       const cctx = { root: ctx.root, state: obj, item: ctx.item, owner: obj, ownerEl: el, projection: ctx.projection, view: ctx.view };
-      pass.readState(el, { decls: own }, obj, cctx);
+      // A field an input gives is never read from the host or written onto it.
+      const given = new Set(inputsOf(el).map((i) => i.field));
+      pass.readState(el, { decls: own.filter((d) => !given.has(d.name.toLowerCase())) }, obj, cctx);
       addInputs(pass, el, own, obj, ctx);
       el._sapScope = obj;
       pass.collectEl(el, plan, cctx);

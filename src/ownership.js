@@ -50,7 +50,10 @@ function drawnRoot(el) {
 // A mount: handler owns what it draws, unless the element is a control or holds what
 // the engine reads (records, binds, scopes): those stay the file's.
 export function handlerOwnsInside(el) {
-  return !/^(input|textarea|select)$/.test(el.localName) && !el.isContentEditable && !el.hasAttribute("contenteditable") &&
+  if (/^(input|textarea|select)$/.test(el.localName)) return false;
+  // Marked when the handler started on an empty element: all of it is the handler's.
+  if (el.hasAttribute("sap-mounted")) return true;
+  return !el.isContentEditable && !el.hasAttribute("contenteditable") &&
     !el.querySelector("[item],[items],[bind],[contenteditable],[use],[scope],[each],[sap],[detail]");
 }
 
@@ -195,6 +198,7 @@ export function ownsAttr(el, name, host = null, live = null) {
   }
   if (name === BEACON) return !!appOf(el, host);
   if (name === "sap-drawn") return drawnRoot(el) && !!appOf(el, host);
+  if (name === "sap-mounted") return [...el.attributes].some((a) => a.name.startsWith("mount:")) && !!appOf(el, host);
   if (name === "data-key" && drawnRoot(el) && el.parentElement.hasAttribute("each")) return !!appOf(el, host);
   if (NEVER.has(name)) return false;
   if (el.hasAttribute("detail") && (name === "hidden" || name === "open")) return !!appOf(el, host);
@@ -238,7 +242,10 @@ function enginePaints(el, out) {
     } else if (n.startsWith("class:")) add("classes", n.slice(6));
     else if (n.startsWith("css:")) add("vars", "--" + n.slice(4));
     // What a mount: handler draws is the handler's, like what a paint writes.
-    else if (n.startsWith("mount:") && handlerOwnsInside(el)) (out || (out = blank())).text = true;
+    else if (n.startsWith("mount:") && handlerOwnsInside(el)) {
+      (out || (out = blank())).text = true;
+      add("attrs", "sap-mounted");
+    }
   }
   if (paintsHidden(el) || el.hasAttribute("detail")) add("attrs", "hidden");
   if (el.hasAttribute("detail") && el.localName === "dialog") add("attrs", "open");

@@ -17,8 +17,10 @@ function exprSources(root) {
         n.startsWith("calc:") || n === "text" || n.startsWith("text:") || n === "show" ||
         n.startsWith("attr:") || n.startsWith("class:") || n.startsWith("css:") ||
         n === "effect" || n === "invalid" || n.startsWith("set:") || n === "detail" ||
-        n.startsWith("from:") || n.startsWith("mount:")
+        n.startsWith("from:") || n.startsWith("mount:") || n.startsWith("with:")
       ) out.push({ el, attr: n, src: a.value });
+      // A widget's link reads the outer field it names.
+      else if ((n.startsWith("bind:") || n === "bind") && el.hasAttribute("use")) out.push({ el, attr: n, src: "state." + a.value });
     }
   };
   scan(root);

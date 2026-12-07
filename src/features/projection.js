@@ -102,7 +102,7 @@ export const projectionFeature = {
         const held = holderOf(p.ctx.ownerEl, app.root, def.field);
         if (held && held.from) return applyProjection(p.el, held.from.value) + unsaved(p.el);
         // A widget input: its value is what the pass computed for the widget.
-        if (held && held.input) return applyProjection(p.el, held.el._sapScope ? held.el._sapScope[def.field] : "") + unsaved(p.el);
+        if (held && held.input) return applyProjection(p.el, held.el._sapScope ? held.el._sapScope[def.field] : "") + (transientBind(p.el) ? unsaved(p.el) : keepSaved(p.el));
         if (!held) {
           p.el._sapViewBind = null;
           app.diag.error("E43", p.el, {

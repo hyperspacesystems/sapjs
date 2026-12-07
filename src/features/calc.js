@@ -99,7 +99,8 @@ export const calcFeature = {
       }
       for (const c of sorted) {
         try {
-          c.owner[c.name] = runWith(c.entry, c.ctx.state, c.ctx.item, c.el, c.ctx.root);
+          const v = runWith(c.entry, c.ctx.state, c.ctx.item, c.el, c.ctx.root);
+          c.owner[c.name] = c.settle ? c.settle(v) : v;
           clearBeacon(c.el);
         } catch (err) {
           c.owner[c.name] = undefined;

@@ -10,6 +10,7 @@
 
 import {
   serializeTyped, parseTyped, keyOf, readTransient, isPresenceDecl, defaultRaw,
+  inputThrough,
 } from "./dom.js";
 import { planOf, dropPlans, beginPlans, endPlans } from "./plan.js";
 import { readAttr, readText, beginReads, endReads, dropReads, keepsRows, keptRow, keepRow, forgetRow } from "./read-cache.js";
@@ -235,9 +236,10 @@ function runPassBody(app, opts) {
   // A bare scope adds no field to the scope around it.
   function handleScope(el, parentObj, ctx) {
     const name = el.getAttribute("scope");
+    if (ctx.drawn) el._sapInDrawn = true;
     const childObj = Object.create(ctx.state);
     if (name) parentObj[name] = childObj;
-    const cctx = { root: ctx.root, state: childObj, item: ctx.item, owner: childObj, ownerEl: el, projection: ctx.projection, view: ctx.view };
+    const cctx = { root: ctx.root, state: childObj, item: ctx.item, owner: childObj, ownerEl: el, projection: ctx.projection, view: ctx.view, drawn: ctx.drawn };
     enterScope(el, childObj, cctx);
   }
 
@@ -358,6 +360,7 @@ function runPassBody(app, opts) {
   }
 
   for (const f of features) if (f.compute) f.compute(pass);
+  for (const f of features) if (f.afterCompute) f.afterCompute(pass);
 
   let viewChanges = 0;
   for (const f of features) if (f.reconcile) viewChanges += f.reconcile(pass);
@@ -404,9 +407,26 @@ function paintAttrName(def) {
 
 // Walk self + ancestors for an element carrying `field`, matching optionVisibility's
 // "inside a matching scope" semantics. notMode flips to "present but not a value".
+// The scope key of the field a use host gives its widget through an input, named by
+// the attribute show-when: reads (data-max-nights reads maxNights).
+function inputField(host, attr) {
+  const flat = attr.replace(/^data-/, "").replace(/-/g, "");
+  if (!inputThrough(host, flat)) return null;
+  return Object.keys(host._sapScope).find((k) => k.toLowerCase() === flat) || null;
+}
+
 function nearestMode(el, field, values, notMode) {
   let cur = el;
   while (cur && cur.nodeType === 1) {
+    // A field a widget is given lives in the widget's scope, not in an attribute.
+    const given = cur._sapScope && inputField(cur, field);
+    if (given) {
+      const v = cur._sapScope[given];
+      const inList = values.includes(v == null ? "" : String(v));
+      if (notMode ? !inList : inList) return true;
+      cur = cur.parentElement;
+      continue;
+    }
     if (cur.hasAttribute && cur.hasAttribute(field)) {
       const inList = values.includes(cur.getAttribute(field));
       if (notMode ? !inList : inList) return true;

@@ -419,10 +419,43 @@ var SapCoreBundle = (() => {
     }
     return shared;
   }
+  var FORM_CONTROL = /^(input|select|textarea)$/;
+  function inputThrough(host2, field) {
+    if (!isUseHost(host2)) return null;
+    const f = field.toLowerCase();
+    if (host2.hasAttribute("with:" + f)) return { with: true };
+    const outer = host2.getAttribute("bind:" + f) ?? (f === "value" ? host2.getAttribute("bind") : null);
+    return outer != null ? { outer } : null;
+  }
+  function transientBind(el) {
+    if (isUseHost(el)) return false;
+    if (el.hasAttribute("transient")) return true;
+    let field = el.getAttribute("bind");
+    for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+      const through = inputThrough(cur, field);
+      if (through) {
+        if (through.with) return true;
+        field = through.outer;
+        continue;
+      }
+      const d = declsOf(cur).find((x) => x.name === field);
+      if (d) return d.transient;
+      if (cur.hasAttribute("item") || cur.hasAttribute("detail")) return false;
+      if (cur.hasAttribute("sap-drawn") && cur.parentElement && cur.parentElement.hasAttribute("each")) return false;
+      if (cur.hasAttribute("sap")) break;
+    }
+    return FORM_CONTROL.test(el.localName) && !el.hasAttribute("persist");
+  }
   function unsavedBind(el) {
     if (el.hasAttribute("transient")) return true;
-    const field = el.getAttribute("bind");
+    let field = el.getAttribute("bind");
     for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+      const through = inputThrough(cur, field);
+      if (through) {
+        if (through.with) return true;
+        field = through.outer;
+        continue;
+      }
       if (cur.hasAttribute("from:" + field)) return true;
       const d = declsOf(cur).find((x) => x.name === field);
       if (d) return d.transient;
@@ -662,8 +695,8 @@ var SapCoreBundle = (() => {
     }
     return null;
   }
-  var STATE_REF = /\bstate\.([a-z][a-z0-9_]*)/g;
-  var ITEM_REF = /\bitem\.([a-z][a-z0-9_]*)/g;
+  var STATE_REF = /\bstate\.([A-Za-z_$][\w$]*)/g;
+  var ITEM_REF = /\bitem\.([A-Za-z_$][\w$]*)/g;
   function extractDeps(src) {
     const named = (ref) => new Set([...(src || "").matchAll(ref)].map((m) => m[1]));
     return { state: named(STATE_REF), item: named(ITEM_REF) };
@@ -1256,12 +1289,13 @@ ${src}` : `"use strict"; return (${src});`;
     }
   }
   function mirror(el) {
-    if (unsavedBind(el)) {
+    if (el.hasAttribute("transient")) {
       el.removeAttribute("value");
       el.removeAttribute("checked");
       el.removeAttribute("data-value");
       return;
     }
+    if (unsavedBind(el) || el.closest("[sap]") && transientBind(el)) return;
     if (regionSkipsSave(el)) return;
     serializeControlToAttributes(el);
   }
@@ -1662,9 +1696,10 @@ ${src}` : `"use strict"; return (${src});`;
     }
     function handleScope(el, parentObj, ctx) {
       const name = el.getAttribute("scope");
+      if (ctx.drawn) el._sapInDrawn = true;
       const childObj = Object.create(ctx.state);
       if (name) parentObj[name] = childObj;
-      const cctx = { root: ctx.root, state: childObj, item: ctx.item, owner: childObj, ownerEl: el, projection: ctx.projection, view: ctx.view };
+      const cctx = { root: ctx.root, state: childObj, item: ctx.item, owner: childObj, ownerEl: el, projection: ctx.projection, view: ctx.view, drawn: ctx.drawn };
       enterScope(el, childObj, cctx);
     }
     function handleItems(listEl, parentObj, ctx) {
@@ -1775,6 +1810,7 @@ ${src}` : `"use strict"; return (${src});`;
       }
     }
     for (const f of features) if (f.compute) f.compute(pass);
+    for (const f of features) if (f.afterCompute) f.afterCompute(pass);
     let viewChanges = 0;
     for (const f of features) if (f.reconcile) viewChanges += f.reconcile(pass);
     let writes = pass.draws;
@@ -1805,9 +1841,22 @@ ${src}` : `"use strict"; return (${src});`;
     const tail = def.kind === "text" ? def.fmt || null : def.arg;
     return tail == null ? def.kind : def.kind + ":" + tail;
   }
+  function inputField(host2, attr) {
+    const flat = attr.replace(/^data-/, "").replace(/-/g, "");
+    if (!inputThrough(host2, flat)) return null;
+    return Object.keys(host2._sapScope).find((k) => k.toLowerCase() === flat) || null;
+  }
   function nearestMode(el, field, values2, notMode) {
     let cur = el;
     while (cur && cur.nodeType === 1) {
+      const given = cur._sapScope && inputField(cur, field);
+      if (given) {
+        const v = cur._sapScope[given];
+        const inList = values2.includes(v == null ? "" : String(v));
+        if (notMode ? !inList : inList) return true;
+        cur = cur.parentElement;
+        continue;
+      }
       if (cur.hasAttribute && cur.hasAttribute(field)) {
         const inList = values2.includes(cur.getAttribute(field));
         if (notMode ? !inList : inList) return true;

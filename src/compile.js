@@ -72,8 +72,8 @@ export function waitsFor(src) {
   return null;
 }
 
-const STATE_REF = /\bstate\.([a-z][a-z0-9_]*)/g;
-const ITEM_REF = /\bitem\.([a-z][a-z0-9_]*)/g;
+const STATE_REF = /\bstate\.([A-Za-z_$][\w$]*)/g;
+const ITEM_REF = /\bitem\.([A-Za-z_$][\w$]*)/g;
 
 function extractDeps(src) {
   const named = (ref) => new Set([...(src || "").matchAll(ref)].map((m) => m[1]));

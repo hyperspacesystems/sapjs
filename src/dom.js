@@ -194,11 +194,27 @@ const FORM_CONTROL = /^(input|select|textarea)$/;
 // A bound control that holds per-tab state: marked transient itself, bound to a field a
 // scope above declares transient, or a form control no scope declares and nothing saves
 // (no persist). A record's own fields are never per-tab.
+// What a use host gives its template's field: with: (read only, never saved), or the
+// field around the host that bind: links it to. Null when the host gives nothing.
+export function inputThrough(host, field) {
+  if (!isUseHost(host)) return null;
+  const f = field.toLowerCase();
+  if (host.hasAttribute("with:" + f)) return { with: true };
+  const outer = host.getAttribute("bind:" + f) ?? (f === "value" ? host.getAttribute("bind") : null);
+  return outer != null ? { outer } : null;
+}
+
 export function transientBind(el) {
   if (isUseHost(el)) return false;
   if (el.hasAttribute("transient")) return true;
-  const field = el.getAttribute("bind");
+  let field = el.getAttribute("bind");
   for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+    const through = inputThrough(cur, field);
+    if (through) {
+      if (through.with) return true;
+      field = through.outer;
+      continue;
+    }
     const d = declsOf(cur).find((x) => x.name === field);
     if (d) return d.transient;
     if (cur.hasAttribute("item") || cur.hasAttribute("detail")) return false;
@@ -213,8 +229,14 @@ export function transientBind(el) {
 // is not one: a write through Sap(el) still mirrors it into the file.
 export function unsavedBind(el) {
   if (el.hasAttribute("transient")) return true;
-  const field = el.getAttribute("bind");
+  let field = el.getAttribute("bind");
   for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+    const through = inputThrough(cur, field);
+    if (through) {
+      if (through.with) return true;
+      field = through.outer;
+      continue;
+    }
     if (cur.hasAttribute("from:" + field)) return true;
     const d = declsOf(cur).find((x) => x.name === field);
     if (d) return d.transient;

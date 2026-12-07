@@ -12,6 +12,7 @@ import { isScopeBoundary, isComposer } from "../dom.js";
 import { engineDirective } from "../registry.js";
 import { addLintSkip } from "../lint.js";
 import { handlerOwnsInside } from "../ownership.js";
+import { regionSkipsSave } from "../platform.js";
 
 engineDirective("from:", "froms", (name, src) => ({ name, src }));
 engineDirective("mount:", "mounts", (name, src) => ({ name, src: src.trim() }));
@@ -213,6 +214,29 @@ function firstRun(pass, f) {
   if (pass.trigger === "rest") run.value = run.rest;
 }
 
+function start(pass, f) {
+  if (f.map[f.def.name]) return;
+  firstRun(pass, f);
+  const run = f.map[f.def.name];
+  if (!run) return;
+  f.owner[f.def.name] = run.value;
+  if (!run.def[CLOCK] && !sameValue(run.value, run.rest)) pass.restless = true;
+}
+
+// True when a source's arguments read a calc: or a widget input of a scope around it,
+// which has no value until the calcs ran.
+function readsCalc(pass, def, ctx, plan) {
+  let deps;
+  try {
+    deps = new Set(compile(def.src).deps.state);
+  } catch {
+    return false;
+  }
+  if (!deps.size) return false;
+  if (plan.calcs && plan.calcs.some((c) => deps.has(c.name))) return true;
+  return pass.calcs.some((c) => deps.has(c.name) && (c.owner === ctx.state || Object.prototype.isPrototypeOf.call(c.owner, ctx.state)));
+}
+
 function ownerOf(el, ctx) {
   return ctx.owner || (el.hasAttribute("item") ? ctx.item : ctx.state);
 }
@@ -242,10 +266,11 @@ export const sourcesFeature = {
           pass.app.diag.error("E72", el, { attr, problem: `"${def.name}" is declared on this scope already`, fix: "give the source's field a name of its own" });
           continue;
         }
-        const f = { def, el, ctx, owner, map, attr };
+        const f = { def, el, ctx, owner, map, attr, waits: readsCalc(pass, def, ctx, plan) };
         // The copy a save paints makes its runs after intake, once every bind is read;
-        // rows of each are read after intake, so theirs start here.
-        if (!map[def.name] && (pass.trigger !== "rest" || pass.intakeDone)) firstRun(pass, f);
+        // rows of each are read after intake, so theirs start here. A source whose
+        // arguments read a calc: or a widget input starts once the calcs ran.
+        if (!map[def.name] && !f.waits && (pass.trigger !== "rest" || pass.intakeDone)) firstRun(pass, f);
         const run = map[def.name];
         owner[def.name] = run ? run.value : undefined;
         if (run && !run.def[CLOCK] && !sameValue(run.value, run.rest)) pass.restless = true;
@@ -268,15 +293,11 @@ export const sourcesFeature = {
     return kept ? undefined : false;
   },
   afterIntake(pass) {
-    for (const f of pass.froms) {
-      if (f.map[f.def.name]) continue;
-      firstRun(pass, f);
-      const run = f.map[f.def.name];
-      if (!run) continue;
-      f.owner[f.def.name] = run.value;
-      if (!run.def[CLOCK] && !sameValue(run.value, run.rest)) pass.restless = true;
-    }
+    for (const f of pass.froms) if (!f.waits) start(pass, f);
     pass.intakeDone = true;
+  },
+  afterCompute(pass) {
+    for (const f of pass.froms) if (f.waits) start(pass, f);
   },
   afterPaint(pass) {
     if (pass.trigger === "rest") return;
@@ -356,9 +377,13 @@ export const sourcesFeature = {
             } catch { /* a teardown that throws changes nothing */ }
           };
           live.add(rec);
-          // What the element holds is what the handler drew before, saved with the file:
-          // the handler draws it again from nothing.
-          if (handlerOwnsInside(m.el)) m.el.replaceChildren();
+          // A handler that starts on an empty element draws all of it: the element is marked,
+          // its drawing is saved with the file, and an open clears it so the handler draws
+          // it again from nothing. Authored children, and a frozen region, stay as they are.
+          if (!regionSkipsSave(m.el)) {
+            if (m.el.hasAttribute("sap-mounted")) m.el.replaceChildren();
+            else if (handlerOwnsInside(m.el) && !m.el.firstElementChild && !m.el.textContent.trim()) m.el.setAttribute("sap-mounted", "");
+          }
           try {
             rec.handle = handler(m.el, input);
             clearBeacon(m.el);
