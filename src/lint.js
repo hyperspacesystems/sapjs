@@ -2,7 +2,8 @@
 // contradiction halts the whole app (no listeners arm, file bytes stay frozen);
 // warnings never halt. This is the agent-authorability gate.
 
-import { parseStateDecl, rowsOf, templateOf, sharedTemplate, isNativeBoolean } from "./dom.js";
+import { parseStateDecl, rowsOf, templateOf, sharedTemplate, isNativeBoolean, isBindControl, unsavedBind } from "./dom.js";
+
 import { RESERVED, HTML_GLOBALS, NATIVE_BOOLEANS, didYouMean, setBeacon } from "./errors.js";
 import { closedBoundary, declaredAttr } from "./registry.js";
 
@@ -37,8 +38,9 @@ function isControl(el) {
   return el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA";
 }
 
+// On a use host, bind is a widget input, not a control.
 function isBound(el) {
-  return el.hasAttribute("bind");
+  return isBindControl(el);
 }
 
 // The <template name> elements outside every app, which any app may use.
@@ -89,7 +91,7 @@ export function lintApp(root, diag) {
   // plugin boundary, a bound element (what a person typed into a record is content),
   // and a sap-ignore subtree.
   const tw = root.ownerDocument.createTreeWalker(root, 0x5 /* NodeFilter.SHOW_ELEMENT | SHOW_TEXT */, {
-    acceptNode: (n) => (n.nodeType === 3 ? 1 : closedBoundary(n) || n.hasAttribute("bind") || n.hasAttribute("sap-ignore") || drawnCopy(n) ? 2 : 3),
+    acceptNode: (n) => (n.nodeType === 3 ? 1 : closedBoundary(n) || isBound(n) || n.hasAttribute("sap-ignore") || drawnCopy(n) ? 2 : 3),
   });
   const MOUSTACHE = /\{\{.*\}\}/;
   let node;
@@ -227,7 +229,7 @@ export function lintApp(root, diag) {
     // transient + persist are opposite intents on one control: transient strips
     // the value every pass (never serialized); persist forces it into the saved
     // bytes and wins, leaking exactly what transient promised to drop.
-    if (el.hasAttribute("transient") && el.hasAttribute("persist")) {
+    if (el.hasAttribute("persist") && (el.hasAttribute("transient") || (isBindControl(el) && unsavedBind(el)))) {
       halt("E34", el, {
         problem: "transient and persist are opposite: persist forces the live value into the saved bytes, leaking exactly what transient drops",
         fix: "remove one — transient to keep it out of the file, or persist to save it",

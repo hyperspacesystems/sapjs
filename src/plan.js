@@ -149,6 +149,8 @@ function buildPlan(el) {
     }
   }
   const pluginBoundary = boundaryOf(el);
+  // On a use host, bind is an input the host gives its template, never a control.
+  if (plan.use != null && isUseHost(el)) plan.bind = null;
   plan.boundary = plan.use != null && isUseHost(el) ? "use" : plan.scope ? "scope" : plan.items ? "items" : plan.detail ? "detail" : plan.each ? "each" : pluginBoundary ? pluginBoundary.name : null;
   if (pluginBoundary && !pluginBoundary.installed) (plan.wants ||= []).push(pluginBoundary.plugin);
   return isEmpty(plan) ? emptyPlan() : plan;

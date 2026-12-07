@@ -83,7 +83,10 @@ const sameRecipe = (a, b) => a[RECIPE] === b[RECIPE] && sameValue(a.args, b.args
 // rule (show-when: under ClayJS hides with CSS).
 export function shown(el) {
   if (!el.isConnected || el.closest("[hidden], dialog:not([open])")) return false;
-  return typeof el.checkVisibility === "function" ? el.checkVisibility() : true;
+  if (typeof el.checkVisibility !== "function" || el.checkVisibility()) return true;
+  // display: contents has no box of its own, so checkVisibility says no: its children
+  // are shown when its parent is.
+  return getComputedStyle(el).display === "contents" && (!el.parentElement || shown(el.parentElement));
 }
 
 function threw(app, el, attr, err) {

@@ -135,6 +135,9 @@ var SapCoreBundle = (() => {
     E63: { slug: "template-cycle", behavior: "ERR" },
     E65: { slug: "use-host-content", behavior: "ERR" },
     E66: { slug: "use-on-record", behavior: "ERR" },
+    E67: { slug: "unknown-input", behavior: "ERR" },
+    E68: { slug: "write-to-input", behavior: "ERR" },
+    E69: { slug: "input-twice", behavior: "ERR" },
     E70: { slug: "not-a-source", behavior: "ERR" },
     E71: { slug: "read-only-source", behavior: "ERR" },
     E72: { slug: "source-field-taken", behavior: "ERR" },
@@ -396,6 +399,37 @@ var SapCoreBundle = (() => {
   function isUseHost(el) {
     return el.hasAttribute("use") && !el.hasAttribute("each") && !el.hasAttribute("item") && !el.hasAttribute("items") && !el.hasAttribute("detail") && !el.hasAttribute("sap");
   }
+  function isBindControl(el) {
+    return el.hasAttribute("bind") && !isUseHost(el);
+  }
+  function templateFor(host2) {
+    const name = host2.getAttribute("use");
+    const app = host2.closest("[sap]");
+    let shared = null;
+    const top = host2.getRootNode();
+    for (const scope of top === host2.ownerDocument ? [top] : [top, host2.ownerDocument]) {
+      if (!scope.querySelectorAll) continue;
+      for (const t of scope.querySelectorAll("template[name]")) {
+        if (t.getAttribute("name") !== name) continue;
+        const owner = t.parentElement && t.parentElement.closest("[sap]");
+        if (owner === app) return t;
+        if (!owner && !shared) shared = t;
+      }
+      if (shared) return shared;
+    }
+    return shared;
+  }
+  function unsavedBind(el) {
+    if (el.hasAttribute("transient")) return true;
+    const field = el.getAttribute("bind");
+    for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+      if (cur.hasAttribute("from:" + field)) return true;
+      const d = declsOf(cur).find((x) => x.name === field);
+      if (d) return d.transient;
+      if (cur.hasAttribute("item") || cur.hasAttribute("detail") || cur.hasAttribute("sap")) break;
+    }
+    return false;
+  }
   function rowsOf(listEl) {
     const rows2 = [];
     for (let c = listEl.firstElementChild; c; c = c.nextElementSibling) {
@@ -414,6 +448,16 @@ var SapCoreBundle = (() => {
       if (c.hasAttribute("item") && c.hasAttribute("template")) return c;
     }
     return sharedTemplate(listEl.closest("[sap]"), listEl.getAttribute("items"));
+  }
+  function declsOf(el) {
+    const own = parseStateDecl(el.getAttribute("state") || "");
+    if (!isUseHost(el)) return own;
+    let fromTemplate = el._sapUseDecls;
+    if (!fromTemplate) {
+      const t = templateFor(el);
+      fromTemplate = t ? parseStateDecl(t.getAttribute("state") || "") : [];
+    }
+    return [...fromTemplate.filter((d) => !own.some((o) => o.name === d.name)), ...own];
   }
   function parseStateDecl(str) {
     const out = [];
@@ -822,6 +866,7 @@ ${src}` : `"use strict"; return (${src});`;
       }
     }
     const pluginBoundary = boundaryOf(el);
+    if (plan.use != null && isUseHost(el)) plan.bind = null;
     plan.boundary = plan.use != null && isUseHost(el) ? "use" : plan.scope ? "scope" : plan.items ? "items" : plan.detail ? "detail" : plan.each ? "each" : pluginBoundary ? pluginBoundary.name : null;
     if (pluginBoundary && !pluginBoundary.installed) (plan.wants ||= []).push(pluginBoundary.plugin);
     return isEmpty(plan) ? emptyPlan() : plan;
@@ -1211,7 +1256,7 @@ ${src}` : `"use strict"; return (${src});`;
     }
   }
   function mirror(el) {
-    if (el.hasAttribute("transient")) {
+    if (unsavedBind(el)) {
       el.removeAttribute("value");
       el.removeAttribute("checked");
       el.removeAttribute("data-value");
@@ -1934,7 +1979,7 @@ ${src}` : `"use strict"; return (${src});`;
     return el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA";
   }
   function isBound(el) {
-    return el.hasAttribute("bind");
+    return isBindControl(el);
   }
   function sharedTemplates(root) {
     const top = root.getRootNode();
@@ -1967,7 +2012,7 @@ ${src}` : `"use strict"; return (${src});`;
       halted = true;
     };
     const tw = root.ownerDocument.createTreeWalker(root, 5, {
-      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") || drawnCopy(n2) ? 2 : 3
+      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || isBound(n2) || n2.hasAttribute("sap-ignore") || drawnCopy(n2) ? 2 : 3
     });
     const MOUSTACHE = /\{\{.*\}\}/;
     let node;
@@ -2070,7 +2115,7 @@ ${src}` : `"use strict"; return (${src});`;
           }
         }
       }
-      if (el.hasAttribute("transient") && el.hasAttribute("persist")) {
+      if (el.hasAttribute("persist") && (el.hasAttribute("transient") || isBindControl(el) && unsavedBind(el))) {
         halt("E34", el, {
           problem: "transient and persist are opposite: persist forces the live value into the saved bytes, leaking exactly what transient drops",
           fix: "remove one \u2014 transient to keep it out of the file, or persist to save it"
@@ -2675,9 +2720,9 @@ ${src}` : `"use strict"; return (${src});`;
       const form = e.target;
       const appRec = runtime2.appFor(form);
       if (!appRec) return;
-      if (![...form.querySelectorAll("[bind]")].every((c) => mayWriteRecord(c))) return;
+      if (![...form.querySelectorAll("[bind]:not([use])")].every((c) => mayWriteRecord(c))) return;
       setTimeout(() => {
-        form.querySelectorAll("[bind]").forEach((c) => {
+        form.querySelectorAll("[bind]:not([use])").forEach((c) => {
           c.dispatchEvent(new Event("input", { bubbles: true }));
           c.dispatchEvent(new Event("change", { bubbles: true }));
         });
@@ -2728,7 +2773,7 @@ ${src}` : `"use strict"; return (${src});`;
 
   // src/core.js
   var FULL_SAPJS = "https://clayjs.com/v1/sap.js";
-  var NEEDS_FULL_PREFIX = /^(calc|set|move|sort|from|mount):/;
+  var NEEDS_FULL_PREFIX = /^(calc|set|move|sort|from|mount|with|bind):/;
   var NEEDS_FULL_BARE = /* @__PURE__ */ new Set([
     "each",
     "use",

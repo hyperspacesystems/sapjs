@@ -6,8 +6,7 @@
 import {
   nearestScopeEl, nearestItemEl, isInsideDetail, ownedBind, rowsOf,
   resolveListEl, walkOwned, parseStateDecl, nearestViewRow, isComposer, ownsField,
-  writeDeclared, writeTransient, nearestPlainScope,
- transientBind,
+  writeDeclared, writeTransient, nearestPlainScope, transientBind, isBindControl,
 } from "./dom.js";
 import { carrierFor } from "./carrier.js";
 import { mayWriteRecord, modeSession, platformConsent } from "./platform.js";
@@ -221,7 +220,7 @@ export function createActions(runtime, accessor) {
     const newRow = proxy.$add(listName);
     if (!newRow) return;
     const composers = [];
-    walkOwned(formEl, (el) => { if (el.hasAttribute("bind")) composers.push(el); });
+    walkOwned(formEl, (el) => { if (isBindControl(el)) composers.push(el); });
     for (const c of composers) {
       if (c.type === "radio" && !c.checked) continue;
       const field = c.getAttribute("bind");

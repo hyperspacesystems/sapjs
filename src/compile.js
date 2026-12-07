@@ -146,7 +146,8 @@ export function topoSort(calcs) {
     stack.push(c.name);
     // Only the reads that name this owner order it: a row calc reads its row as item,
     // a scope calc reads its scope as state.
-    const deps = c.owner && c.ctx && c.owner === c.ctx.item ? c.entry.deps.item : c.entry.deps.state;
+    // A widget input reads the caller's scope, so it needs nothing the widget computes.
+    const deps = c.input ? [] : c.owner && c.ctx && c.owner === c.ctx.item ? c.entry.deps.item : c.entry.deps.state;
     for (const dep of deps) {
       const d = byName.get(dep);
       if (d && d !== c) visit(d);

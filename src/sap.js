@@ -22,6 +22,7 @@ import { createActions } from "./actions.js";
 import { createInput } from "./input.js";
 import { addLintCheck } from "./lint.js";
 import { teachForAttr } from "./teach.js";
+import { isUseHost } from "./dom.js";
 import { addFullDebug } from "./debug-full.js";
 import { registerFullFeatures } from "./features/index.js";
 import { sources, mounts, connectSources, stopAll, stopDetached } from "./features/sources.js";
@@ -31,6 +32,8 @@ registerFullFeatures();
 
 addLintCheck((el, halt, claimed) => {
   for (const a of el.attributes) {
+    // On an element with use, bind:FIELD is a widget input, not the Svelte spelling.
+    if (a.name.startsWith("bind:") && isUseHost(el)) continue;
     const teach = teachForAttr(a.name);
     if (!teach) continue;
     halt("E01", el, {

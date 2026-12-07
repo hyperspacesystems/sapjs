@@ -231,7 +231,7 @@ describe("scopes nest: second review fixes", () => {
     const root = mount(`
       <main sap>
         <ul items="people" hidden><li item data-id="a"></li></ul>
-        <ol each="state.people"><template><li scope><div scope="meta" state="count:num=1"></div><b text="state.meta.count"></b></li></template></ol>
+        <ol each="state.people"><template><li scope><div scope="meta" state="count:num:transient=1"></div><b text="state.meta.count"></b></li></template></ol>
       </main>`);
     expect(root.querySelector("ol b").textContent).toBe("1");
     expect(Sap.report().errors).toEqual([]);

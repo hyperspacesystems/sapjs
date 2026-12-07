@@ -68,6 +68,8 @@ export const projectionFeature = {
     // a scope or saved row around it, or the app. Found at paint, once every bind in
     // the app has been read.
     if (ctx.drawn && plan.bind != null && !isComposer(el)) {
+      // A bind on a from: field of the host is the source's (sources.js).
+      if (el._sapViewBind === "from" && ctx.ownerEl && ctx.ownerEl.hasAttribute("from:" + plan.bind)) return;
       el._sapViewBind = "host";
       pass.paints.push({ def: { kind: "projection", field: plan.bind, from: "host" }, el, ctx });
       return;
@@ -99,6 +101,8 @@ export const projectionFeature = {
       if (def.from === "host") {
         const held = holderOf(p.ctx.ownerEl, app.root, def.field);
         if (held && held.from) return applyProjection(p.el, held.from.value) + unsaved(p.el);
+        // A widget input: its value is what the pass computed for the widget.
+        if (held && held.input) return applyProjection(p.el, held.el._sapScope ? held.el._sapScope[def.field] : "") + unsaved(p.el);
         if (!held) {
           p.el._sapViewBind = null;
           app.diag.error("E43", p.el, {

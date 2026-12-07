@@ -30,10 +30,10 @@ export function createInput(runtime) {
     const form = e.target;
     const appRec = runtime.appFor(form);
     if (!appRec) return;
-    if (![...form.querySelectorAll("[bind]")].every((c) => mayWriteRecord(c))) return;
+    if (![...form.querySelectorAll("[bind]:not([use])")].every((c) => mayWriteRecord(c))) return;
     // native reset restores values BEFORE the event; defer so we read post-reset.
     setTimeout(() => {
-      form.querySelectorAll("[bind]").forEach((c) => {
+      form.querySelectorAll("[bind]:not([use])").forEach((c) => {
         c.dispatchEvent(new Event("input", { bubbles: true }));
         c.dispatchEvent(new Event("change", { bubbles: true }));
       });

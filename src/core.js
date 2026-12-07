@@ -11,7 +11,7 @@ import { setBeacon } from "./errors.js";
 
 export const FULL_SAPJS = "https://clayjs.com/v1/sap.js";
 
-const NEEDS_FULL_PREFIX = /^(calc|set|move|sort|from|mount):/;
+const NEEDS_FULL_PREFIX = /^(calc|set|move|sort|from|mount|with|bind):/;
 const NEEDS_FULL_BARE = new Set([
   "each", "use", "detail", "effect", "invalid", "confirm", "trigger-add", "trigger-remove", "trigger-reset",
 ]);

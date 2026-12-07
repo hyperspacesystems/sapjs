@@ -11,7 +11,7 @@ export function teachForAttr(name) {
   if (/^x-for$|^v-for$/.test(n)) return `use items="name" on the container and item template on the row`;
   if (/^x-data$/.test(n)) return `declare state with state= / bind / items (no JS state object)`;
   if (/^x-init$/.test(n)) return `use a <script> or onclick + Sap(this)`;
-  if (/^bind:/.test(n)) return `use bind="field"; one-way paint is attr:NAME="expr"`;
+  if (/^bind:/.test(n)) return `use bind="field" on a control; bind:FIELD gives a value to a widget on an element with use`;
   if (/^x-/.test(n) || /^v-/.test(n)) return `this is a foreign-dialect attribute; Sap has no x-/v- attributes`;
   return null;
 }

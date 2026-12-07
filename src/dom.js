@@ -47,6 +47,11 @@ export function isUseHost(el) {
     !el.hasAttribute("items") && !el.hasAttribute("detail") && !el.hasAttribute("sap");
 }
 
+// A control bound with bind. On a use host, bind is an input, never a control.
+export function isBindControl(el) {
+  return el.hasAttribute("bind") && !isUseHost(el);
+}
+
 // The <template name> a use host draws: the app's own, else one outside every app.
 // Searched in the tree the host is in (a copy of the page being saved is a tree of its
 // own), then in the document for one outside every app.
@@ -154,7 +159,7 @@ export function ownedBind(scopeEl, field) {
   if (scopeEl.hasAttribute("item") && scopeEl.getAttribute("bind") === field) return scopeEl;
   let found = null;
   walkOwned(scopeEl, (el) => {
-    if (!found && el.getAttribute("bind") === field) found = el;
+    if (!found && el.getAttribute("bind") === field && !isUseHost(el)) found = el;
   });
   return found;
 }
@@ -190,6 +195,7 @@ const FORM_CONTROL = /^(input|select|textarea)$/;
 // scope above declares transient, or a form control no scope declares and nothing saves
 // (no persist). A record's own fields are never per-tab.
 export function transientBind(el) {
+  if (isUseHost(el)) return false;
   if (el.hasAttribute("transient")) return true;
   const field = el.getAttribute("bind");
   for (let cur = el.parentElement; cur; cur = cur.parentElement) {
@@ -200,6 +206,21 @@ export function transientBind(el) {
     if (cur.hasAttribute("sap")) break;
   }
   return FORM_CONTROL.test(el.localName) && !el.hasAttribute("persist");
+}
+
+// A bound control whose field is never saved: marked transient, declared :transient by
+// a scope around it, or a field a source there gives. A plain control nothing declares
+// is not one: a write through Sap(el) still mirrors it into the file.
+export function unsavedBind(el) {
+  if (el.hasAttribute("transient")) return true;
+  const field = el.getAttribute("bind");
+  for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+    if (cur.hasAttribute("from:" + field)) return true;
+    const d = declsOf(cur).find((x) => x.name === field);
+    if (d) return d.transient;
+    if (cur.hasAttribute("item") || cur.hasAttribute("detail") || cur.hasAttribute("sap")) break;
+  }
+  return false;
 }
 
 // A control that composes a new row; never a projection of an existing one.

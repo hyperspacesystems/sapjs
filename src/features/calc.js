@@ -33,10 +33,19 @@ function orderGroups(groups) {
   const needs = new Map();
   for (const [owner, g] of groups) {
     for (const c of g.list) {
+      const need = (src) => src && src !== g && (needs.get(g) || needs.set(g, new Set()).get(g)).add(src);
+      // A row's calc reads state from the scope around the row, which is not in its
+      // owner's chain.
+      const around = c.ctx && c.ctx.state !== owner ? c.ctx.state : null;
       for (const dep of c.entry.deps.state) {
-        if (g.names.has(dep)) continue;
-        const src = outerCalcGroup(groups, owner, dep);
-        if (src) (needs.get(g) || needs.set(g, new Set()).get(g)).add(src);
+        if (!c.input && g.names.has(dep)) continue;
+        const here = around && groups.get(around);
+        need(outerCalcGroup(groups, owner, dep) || (here && here.names.has(dep) ? here : around && outerCalcGroup(groups, around, dep)));
+      }
+      // A widget input reads the caller's row too.
+      if (c.input && c.ctx.item) {
+        const row = groups.get(c.ctx.item);
+        if (row && [...c.entry.deps.item].some((d) => row.names.has(d))) need(row);
       }
     }
   }
@@ -94,11 +103,12 @@ export const calcFeature = {
           clearBeacon(c.el);
         } catch (err) {
           c.owner[c.name] = undefined;
-          app.diag.error("E24", c.el, { attr: "calc:" + c.name, expr: c.entry.src, problem: String(err.message) });
+          app.diag.error("E24", c.el, { attr: c.attr || "calc:" + c.name, expr: c.entry.src, problem: String(err.message) });
           setBeacon(c.el, err.sapCode || "E24");
         }
       }
     }
+    pass.calcsDone = true;
     pass.stats.calcs = pass.calcs.length;
     pass.stats.lists = groups.size;
   },

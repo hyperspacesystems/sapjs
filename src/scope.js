@@ -8,8 +8,9 @@ import {
   ownedBind, ownedItems, rowsOf, templateOf, resolveListEl,
   parseStateDecl, readTransient, writeTransient, readDeclared, writeDeclared,
   declaredDefault, nearestViewRow, ownsField, nearestPlainScope, recordElOf, isComposer,
-  isUseHost, declsOf,
+  isUseHost, declsOf, isBindControl,
 } from "./dom.js";
+import { inputOn } from "./features/use.js";
 import { writeSource } from "./features/sources.js";
 import { carrierFor } from "./carrier.js";
 import { walkOwned } from "./dom.js";
@@ -72,6 +73,8 @@ export function holderOf(fromEl, appRoot, field) {
       continue;
     }
     if (fromOn(cur, field)) return { el: cur, from: cur._sapFrom[field] };
+    const input = inputOn(cur, field);
+    if (input) return { el: cur, input };
     if (cur._sapDetailRow && cur.hasAttribute("detail")) {
       const shown = holderOf(cur._sapDetailRow, appRoot, field);
       if (shown) return shown;
@@ -181,12 +184,23 @@ export function createAccessor(runtime) {
     if (sub) return makeProxy(sub, appRec, false);
     const held = holderOf(ctxEl, appRec.root, field);
     if (held && held.from) return held.from.value;
+    if (held && held.input) return inputValue(held, appRec, field);
     if (held && held.control) return carrierFor(held.control).read();
     if (held) {
       if (held.decl.transient) return readTransient(held.el, held.decl);
       return readDeclared(held.el, held.decl);
     }
     const snap = ctxEl._sapScope;
+    return snap ? snap[field] : undefined;
+  }
+
+  // A linked input reads the field around the host now; a with: reads the last pass.
+  function inputValue(held, appRec, field) {
+    if (held.input.kind === "link") {
+      const outer = contextElFor(held.el.parentElement);
+      if (outer) return readField(outer.ctxEl, appRec, held.input.outer);
+    }
+    const snap = held.el._sapScope;
     return snap ? snap[field] : undefined;
   }
 
@@ -217,6 +231,16 @@ export function createAccessor(runtime) {
   function writeField(ctxEl, appRec, field, value) {
     const held = holderOf(ctxEl, appRec.root, field);
     if (held && held.from) return writeSource(held.from, value, appRec, ctxEl, field);
+    // A widget's linked field is saved once, in the field around the host.
+    if (held && held.input) {
+      if (held.input.kind === "with") {
+        appRec.diag.error("E68", ctxEl, { attr: held.input.attr, problem: `"${field}" is given by ${held.input.attr}, which the widget only reads`, fix: `link it with bind:${held.input.field} to let the widget change it` });
+        return;
+      }
+      const outer = contextElFor(held.el.parentElement);
+      if (outer) writeField(outer.ctxEl, appRec, held.input.outer, value);
+      return;
+    }
     if (held && held.control) {
       if (!mayWriteRecord(held.control)) return;
       carrierFor(held.control).write(value);
@@ -338,14 +362,14 @@ export function createAccessor(runtime) {
     const decls = declsOf(ctxEl);
     let admitted = true;
     walkOwned(ctxEl, (el) => {
-      if (el.hasAttribute("bind") && el._sapViewBind === undefined && !mayWriteRecord(el)) admitted = false;
+      if (isBindControl(el) && el._sapViewBind === undefined && !mayWriteRecord(el)) admitted = false;
     });
     for (const d of decls) {
       if (!mayWriteRecord(ctxEl, { transient: d.transient })) admitted = false;
     }
     if (!admitted) return;
     walkOwned(ctxEl, (el) => {
-      if (el.hasAttribute("bind") && el._sapViewBind === undefined) {
+      if (isBindControl(el) && el._sapViewBind === undefined) {
         const c = carrierFor(el);
         const def = el.getAttribute("default");
         if (c.kind === "checkbox" || c.kind === "radio") {

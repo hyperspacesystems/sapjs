@@ -13,16 +13,19 @@
 // core knows a use host is a scope, halts on use with E50, and its mount checks read inside named
 // templates and skip drawn copies. Raised to 4,200 for sources (measured 4,170): the core halts on
 // from: and mount: with E50 and knows the E70 to E74 codes (53 bytes; their parsing is registered
-// by the full build).
+// by the full build). Raised to 4,520 for widget inputs and the final review fixes (measured
+// 4,488): a bind on a use host is an input, not a control; a write never mirrors a field that is
+// unsaved; persist on an unsaved field is E34; a detail panel's options and bound text are painted;
+// what a mount: handler draws is never an edit; E67 to E69 (318 bytes).
 
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { gzipSync } = require("node:zlib");
 
 const CORE_0_7_1 = 15762;
-const CEILING = 4200;
+const CEILING = 4520;
 
-test("the core build has grown by no more than 4,200 gzipped bytes over 0.7.1", () => {
+test("the core build has grown by no more than 4,520 gzipped bytes over 0.7.1", () => {
   const size = gzipSync(readFileSync(join(__dirname, "..", "dist", "sap-core.min.js")), { level: 9 }).length;
   expect(size - CORE_0_7_1).toBeGreaterThan(0);
   expect(size - CORE_0_7_1).toBeLessThanOrEqual(CEILING);

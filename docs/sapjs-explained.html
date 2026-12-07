@@ -144,6 +144,9 @@
     E63: { slug: "template-cycle", behavior: "ERR" },
     E65: { slug: "use-host-content", behavior: "ERR" },
     E66: { slug: "use-on-record", behavior: "ERR" },
+    E67: { slug: "unknown-input", behavior: "ERR" },
+    E68: { slug: "write-to-input", behavior: "ERR" },
+    E69: { slug: "input-twice", behavior: "ERR" },
     E70: { slug: "not-a-source", behavior: "ERR" },
     E71: { slug: "read-only-source", behavior: "ERR" },
     E72: { slug: "source-field-taken", behavior: "ERR" },
@@ -423,6 +426,9 @@
   function isUseHost(el) {
     return el.hasAttribute("use") && !el.hasAttribute("each") && !el.hasAttribute("item") && !el.hasAttribute("items") && !el.hasAttribute("detail") && !el.hasAttribute("sap");
   }
+  function isBindControl(el) {
+    return el.hasAttribute("bind") && !isUseHost(el);
+  }
   function templateFor(host2) {
     const name = host2.getAttribute("use");
     const app = host2.closest("[sap]");
@@ -501,7 +507,7 @@
     if (scopeEl.hasAttribute("item") && scopeEl.getAttribute("bind") === field) return scopeEl;
     let found = null;
     walkOwned(scopeEl, (el) => {
-      if (!found && el.getAttribute("bind") === field) found = el;
+      if (!found && el.getAttribute("bind") === field && !isUseHost(el)) found = el;
     });
     return found;
   }
@@ -524,6 +530,7 @@
   }
   var FORM_CONTROL = /^(input|select|textarea)$/;
   function transientBind(el) {
+    if (isUseHost(el)) return false;
     if (el.hasAttribute("transient")) return true;
     const field = el.getAttribute("bind");
     for (let cur = el.parentElement; cur; cur = cur.parentElement) {
@@ -534,6 +541,17 @@
       if (cur.hasAttribute("sap")) break;
     }
     return FORM_CONTROL.test(el.localName) && !el.hasAttribute("persist");
+  }
+  function unsavedBind(el) {
+    if (el.hasAttribute("transient")) return true;
+    const field = el.getAttribute("bind");
+    for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+      if (cur.hasAttribute("from:" + field)) return true;
+      const d = declsOf(cur).find((x) => x.name === field);
+      if (d) return d.transient;
+      if (cur.hasAttribute("item") || cur.hasAttribute("detail") || cur.hasAttribute("sap")) break;
+    }
+    return false;
   }
   function isComposer(el) {
     return !!el.closest("form[trigger-add]");
@@ -871,7 +889,7 @@ ${src}` : `"use strict"; return (${src});`;
       }
       state.set(c.name, 0);
       stack.push(c.name);
-      const deps = c.owner && c.ctx && c.owner === c.ctx.item ? c.entry.deps.item : c.entry.deps.state;
+      const deps = c.input ? [] : c.owner && c.ctx && c.owner === c.ctx.item ? c.entry.deps.item : c.entry.deps.state;
       for (const dep of deps) {
         const d = byName.get(dep);
         if (d && d !== c) visit(d);
@@ -1057,6 +1075,7 @@ ${src}` : `"use strict"; return (${src});`;
       }
     }
     const pluginBoundary = boundaryOf(el);
+    if (plan.use != null && isUseHost(el)) plan.bind = null;
     plan.boundary = plan.use != null && isUseHost(el) ? "use" : plan.scope ? "scope" : plan.items ? "items" : plan.detail ? "detail" : plan.each ? "each" : pluginBoundary ? pluginBoundary.name : null;
     if (pluginBoundary && !pluginBoundary.installed) (plan.wants ||= []).push(pluginBoundary.plugin);
     return isEmpty(plan) ? emptyPlan() : plan;
@@ -1450,7 +1469,7 @@ ${src}` : `"use strict"; return (${src});`;
     }
   }
   function mirror(el) {
-    if (el.hasAttribute("transient")) {
+    if (unsavedBind(el)) {
       el.removeAttribute("value");
       el.removeAttribute("checked");
       el.removeAttribute("data-value");
@@ -2177,7 +2196,7 @@ ${src}` : `"use strict"; return (${src});`;
     return el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA";
   }
   function isBound(el) {
-    return el.hasAttribute("bind");
+    return isBindControl(el);
   }
   function sharedTemplates(root) {
     const top = root.getRootNode();
@@ -2211,7 +2230,7 @@ ${src}` : `"use strict"; return (${src});`;
       halted = true;
     };
     const tw = root.ownerDocument.createTreeWalker(root, 5, {
-      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") || drawnCopy(n2) ? 2 : 3
+      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || isBound(n2) || n2.hasAttribute("sap-ignore") || drawnCopy(n2) ? 2 : 3
     });
     const MOUSTACHE = /\{\{.*\}\}/;
     let node;
@@ -2314,7 +2333,7 @@ ${src}` : `"use strict"; return (${src});`;
           }
         }
       }
-      if (el.hasAttribute("transient") && el.hasAttribute("persist")) {
+      if (el.hasAttribute("persist") && (el.hasAttribute("transient") || isBindControl(el) && unsavedBind(el))) {
         halt("E34", el, {
           problem: "transient and persist are opposite: persist forces the live value into the saved bytes, leaking exactly what transient drops",
           fix: "remove one \u2014 transient to keep it out of the file, or persist to save it"
@@ -2903,6 +2922,311 @@ ${src}` : `"use strict"; return (${src});`;
     }
   }
 
+  // src/features/use.js
+  function inputsOf(host2) {
+    const out = [];
+    for (const a of host2.attributes) {
+      if (a.name === "bind") out.push({ field: "value", kind: "link", outer: a.value.trim(), attr: "bind" });
+      else if (a.name.startsWith("bind:")) out.push({ field: a.name.slice(5), kind: "link", outer: a.value.trim(), attr: a.name });
+      else if (a.name.startsWith("with:")) out.push({ field: a.name.slice(5), kind: "with", src: a.value, attr: a.name });
+    }
+    return out;
+  }
+  function inputOn(el, field) {
+    if (!isUseHost(el)) return null;
+    const f = field.toLowerCase();
+    return inputsOf(el).find((i) => i.field === f) || null;
+  }
+  engineDirective("bind:", "inputs", (name) => ({ name }));
+  engineDirective("with:", "inputs", (name) => ({ name }));
+  var FIELD_NAME = /^[A-Za-z_$][\w$]*$/;
+  var MAX_DEPTH = 100;
+  var NO_DRAW = /^(AREA|BASE|BR|COL|EMBED|HR|IMG|INPUT|LINK|META|SOURCE|TRACK|WBR|TEXTAREA|SELECT|OPTION|SCRIPT|STYLE|TITLE|TEMPLATE|IFRAME)$/;
+  function fingerprint(pass, tmpl) {
+    const seen = pass.useFp || (pass.useFp = /* @__PURE__ */ new Map());
+    if (seen.has(tmpl)) return seen.get(tmpl);
+    let h = 2166136261;
+    const add = (s) => {
+      for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+    };
+    const walk = (n2) => {
+      if (n2.nodeType === 1) {
+        add("<" + n2.tagName);
+        for (const a of n2.attributes) add(" " + a.name + "=" + a.value);
+        add(">");
+        for (let c = (n2.content || n2).firstChild; c; c = c.nextSibling) walk(c);
+        add("</>");
+      } else if (n2.nodeType === 3) add("#" + n2.data);
+      else if (n2.nodeType === 8) add("!" + n2.data);
+    };
+    if (tmpl.hasAttribute("state")) add("state=" + tmpl.getAttribute("state"));
+    if (tmpl.content.firstElementChild) walk(tmpl.content.firstElementChild);
+    const fp = (h >>> 0).toString(36);
+    seen.set(tmpl, fp);
+    return fp;
+  }
+  function templateDecls(tmpl) {
+    const src = tmpl.getAttribute("state") || "";
+    if (tmpl._sapDeclSrc !== src) {
+      tmpl._sapDeclSrc = src;
+      tmpl._sapDecls = parseStateDecl(src);
+    }
+    return tmpl._sapDecls;
+  }
+  function templatesOf(pass) {
+    if (pass.useTemplates) return pass.useTemplates;
+    const found = /* @__PURE__ */ new Map();
+    const twice = [];
+    const top = pass.root.getRootNode();
+    const places = [top.querySelectorAll ? top : pass.root];
+    const doc = pass.root.ownerDocument;
+    if (top.nodeType === 1 && doc) places.push(doc);
+    for (const t of places.flatMap((p) => [...p.querySelectorAll("template[name]")])) {
+      const up = t.parentElement;
+      if (up && up.closest("[sap-ignore], [template], [cms-template]")) continue;
+      const app = up ? up.closest("[sap]") : null;
+      if (app && app !== pass.root) continue;
+      const name = t.getAttribute("name");
+      const local = app === pass.root;
+      const prev = found.get(name);
+      if (!prev || local && !prev.local) found.set(name, { t, local });
+      else if (prev.local === local) twice.push({ t, name, local });
+    }
+    for (const { t, name, local } of twice) {
+      if (local || !found.get(name).local) {
+        pass.app.diag.error("E62", t, { attr: "name", problem: `two <template name="${name}"> in one app; the first one is used`, fix: "rename one of them" });
+      }
+    }
+    pass.useTemplates = new Map([...found].map(([name, v]) => [name, v.t]));
+    return pass.useTemplates;
+  }
+  function useTemplate(pass, el, name) {
+    const all = templatesOf(pass);
+    const tmpl = all.get(name);
+    if (!tmpl) {
+      pass.app.diag.error("E60", el, {
+        attr: "use",
+        expr: name,
+        problem: `no <template name="${name}"> found; the element keeps what it holds`,
+        didYouMean: didYouMean(name, [...all.keys()])
+      });
+      return null;
+    }
+    const checked = pass.useChecked || (pass.useChecked = /* @__PURE__ */ new Map());
+    if (!checked.has(tmpl)) checked.set(tmpl, problemOf(tmpl, all));
+    const problem = checked.get(tmpl);
+    if (problem) {
+      pass.app.diag.error("E61", el, { attr: "use", expr: name, problem, fix: `give <template name="${name}"> exactly one element root` });
+      return null;
+    }
+    return tmpl;
+  }
+  function problemOf(tmpl, all) {
+    const content = tmpl.content;
+    for (const n2 of content.childNodes) {
+      if (n2.nodeType === 3 && n2.textContent.trim()) return "text sits at the root of the template";
+    }
+    if (content.children.length !== 1) return `a named template needs exactly one element root, found ${content.children.length}`;
+    for (const el of [content.firstElementChild, ...content.firstElementChild.querySelectorAll("*")]) {
+      const kept3 = keptInside(el, all);
+      if (kept3) return `<${el.tagName.toLowerCase()}> inside the template ${kept3}; drawn insides are drawn again from the template, so a value kept there is never saved`;
+    }
+    return null;
+  }
+  var saves = (decls) => decls.some((d) => !d.transient);
+  function rowProblem(pass, source, named) {
+    const checked = pass.rowChecked || (pass.rowChecked = /* @__PURE__ */ new Map());
+    if (checked.has(source)) return checked.get(source);
+    let problem = null;
+    if (named && saves(templateDecls(source))) problem = `<template name="${named}"> declares saved fields`;
+    const root = source.content.firstElementChild;
+    for (const el of problem || !root ? [] : [root, ...root.querySelectorAll("*")]) {
+      const kept3 = keptInside(el, templatesOf(pass), root);
+      if (kept3) {
+        problem = `<${el.tagName.toLowerCase()}> in the row ${kept3}`;
+        break;
+      }
+    }
+    checked.set(source, problem);
+    return problem;
+  }
+  function keptInside(el, all, rowRoot = null) {
+    if (el.hasAttribute("items")) return "is a saved list (items=)";
+    if (el.hasAttribute("item")) return "is a saved row (item)";
+    if (saves(parseStateDecl(el.getAttribute("state") || ""))) return "declares saved fields; mark them :transient or declare them on the template";
+    if (el.hasAttribute("persist")) return "has persist";
+    const ce = el.getAttribute("contenteditable");
+    if ((ce !== null && ce !== "false" || el.hasAttribute("edit-mode-contenteditable")) && !el.hasAttribute("bind")) return "is editable text with no bind";
+    if (isUseHost(el)) {
+      const linked = new Set(inputsOf(el).map((i) => i.field));
+      const inner = all.get(el.getAttribute("use"));
+      if (inner && saves(templateDecls(inner).filter((d) => !linked.has(d.name.toLowerCase())))) return `uses "${el.getAttribute("use")}", which keeps saved fields`;
+      return null;
+    }
+    if (el.hasAttribute("bind") && !el.hasAttribute("transient")) {
+      const scope = el.parentElement && el.parentElement.closest("[scope], [use]:not([each])");
+      if (scope && scope !== rowRoot) {
+        const field = el.getAttribute("bind");
+        if (scope.hasAttribute("from:" + field)) return null;
+        const decl = parseStateDecl(scope.getAttribute("state") || "").find((d) => d.name === field);
+        if (!decl || !decl.transient) return `binds "${field}" in a scope of its own; add transient to the control`;
+      }
+    }
+    return null;
+  }
+  function drawsAbove(el, name, each) {
+    let n2 = 0;
+    for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+      if (!each && cur._sapEachRow) break;
+      if (cur.getAttribute("use") === name && (each ? cur.hasAttribute("each") : isUseHost(cur))) n2++;
+      if (cur.hasAttribute("sap")) break;
+    }
+    return n2;
+  }
+  function tooDeep(pass, el, name) {
+    if (drawsAbove(el, name, true) < MAX_DEPTH) return false;
+    pass.app.diag.error("E63", el, { attr: "use", expr: name, problem: `each with use="${name}" is nested more than ${MAX_DEPTH} levels deep; the list keeps its last good rows` });
+    return true;
+  }
+  function paintsText(el) {
+    for (const a of el.attributes) if (a.name === "text" || a.name.startsWith("text:")) return true;
+    return false;
+  }
+  function hasOwnContent(host2, drawn) {
+    for (let n2 = host2.firstChild; n2; n2 = n2.nextSibling) {
+      if (n2 === drawn) continue;
+      if (n2.nodeType === 1 || n2.nodeType === 3 && n2.textContent.trim()) return true;
+    }
+    return false;
+  }
+  function drawnRootOf(pass, host2, tmpl, ctx) {
+    let drawn = null;
+    for (let c = host2.firstElementChild; c; c = c.nextElementSibling) if (c.hasAttribute("sap-drawn")) {
+      drawn = c;
+      break;
+    }
+    if (hasOwnContent(host2, drawn)) {
+      pass.app.diag.error("E65", host2, {
+        attr: "use",
+        expr: host2.getAttribute("use"),
+        problem: "this element holds content of its own, which the template would draw over",
+        fix: "move that content out of the element, or into the template"
+      });
+      return null;
+    }
+    const fp = fingerprint(pass, tmpl);
+    const blueprint = tmpl.content.firstElementChild;
+    const emptied = blueprint.firstChild && !drawn?.firstChild && !paintsText(blueprint);
+    if (drawn && drawn.getAttribute("sap-drawn") === fp && (drawn._sapFp === void 0 || drawn._sapFp === fp) && !emptied) {
+      drawn._sapFp = fp;
+      return drawn;
+    }
+    const fresh = host2.ownerDocument.importNode(blueprint, true);
+    fresh.setAttribute("sap-drawn", fp);
+    fresh._sapFp = fp;
+    if (drawn) drawn.replaceWith(fresh);
+    else host2.appendChild(fresh);
+    drainPlans();
+    if (ctx.view) pass.viewDraws++;
+    else pass.draws++;
+    return fresh;
+  }
+  function addInputs(pass, host2, decls, obj, ctx) {
+    const diag = pass.app.diag;
+    const given = /* @__PURE__ */ new Set();
+    for (const input of inputsOf(host2)) {
+      const decl = decls.find((d) => d.name.toLowerCase() === input.field);
+      if (!decl) {
+        diag.error("E67", host2, {
+          attr: input.attr,
+          problem: `<template name="${host2.getAttribute("use")}"> declares no field "${input.field}"`,
+          didYouMean: didYouMean(input.field, decls.map((d) => d.name)),
+          fix: "give an input only for a field the template declares in state="
+        });
+        continue;
+      }
+      if (given.has(decl.name) || host2.hasAttribute(decl.attr)) {
+        diag.error("E69", host2, { attr: input.attr, problem: `"${decl.name}" is given more than once on this element`, fix: "give each field one value: a fixed attribute, bind: or with:" });
+        if (given.has(decl.name)) continue;
+      }
+      given.add(decl.name);
+      let entry;
+      if (input.kind === "link") {
+        if (!FIELD_NAME.test(input.outer)) {
+          diag.error("E67", host2, { attr: input.attr, expr: input.outer, problem: `${input.attr} takes the name of a field around the element, such as ${input.attr}="nights"` });
+          continue;
+        }
+        const q = JSON.stringify(input.outer);
+        entry = compile(`item && typeof item === "object" && ${q} in item ? item.${input.outer} : state.${input.outer}`);
+      } else {
+        entry = compile(input.src);
+      }
+      const c = { owner: obj, ownerEl: host2, name: decl.name, entry, def: { name: decl.name, entry }, el: host2, ctx, input: true, attr: input.attr };
+      if (pass.calcsDone) inputNow(pass, c);
+      else {
+        obj[decl.name] = void 0;
+        pass.calcs.push(c);
+      }
+    }
+  }
+  function inputNow(pass, c) {
+    try {
+      c.owner[c.name] = runWith(c.entry, c.ctx.state, c.ctx.item, c.el, c.ctx.root);
+    } catch (err) {
+      c.owner[c.name] = void 0;
+      pass.app.diag.error("E24", c.el, { attr: c.attr, expr: c.entry.src, problem: String(err.message) });
+      setBeacon(c.el, "E24");
+    }
+  }
+  function cannotHold(pass, el, name) {
+    pass.app.diag.error("E66", el, {
+      attr: "use",
+      expr: name,
+      problem: "use needs an element that can hold a drawn copy: not a saved row, saved list, detail panel or app root, and not an element such as <input>, <textarea> or <img>",
+      fix: "put use on an element inside it, or on a <div> or <span>"
+    });
+  }
+  var useFeature = {
+    name: "use",
+    order: 25,
+    collect(pass, el, plan) {
+      if (plan.use != null && !plan.each && !isUseHost(el)) cannotHold(pass, el, plan.use);
+      if (plan.inputs && !isUseHost(el)) {
+        const attr = [...el.attributes].find((a) => a.name.startsWith("bind:") || a.name.startsWith("with:")).name;
+        pass.app.diag.error("E67", el, { attr, problem: `${attr} gives a value to a widget, so it belongs on an element with use="NAME"`, fix: "move it to the element with use, or use bind or calc: here" });
+      }
+      return false;
+    },
+    boundary: {
+      use(pass, el, plan, parentObj, ctx) {
+        if (NO_DRAW.test(el.tagName)) return cannotHold(pass, el, plan.use);
+        const name = el.getAttribute("use");
+        if (drawsAbove(el, name, false)) {
+          pass.app.diag.error("E63", el, { attr: "use", expr: name, problem: `<template name="${name}"> draws itself; it is not drawn again here` });
+          return;
+        }
+        const tmpl = useTemplate(pass, el, name);
+        if (!tmpl) return;
+        const drawn = drawnRootOf(pass, el, tmpl, ctx);
+        if (!drawn) return;
+        el._sapUseDecls = templateDecls(tmpl);
+        const obj = Object.create(ctx.state);
+        const scopeName = el.getAttribute("scope");
+        if (scopeName) parentObj[scopeName] = obj;
+        const own = declsOf(el);
+        const cctx = { root: ctx.root, state: obj, item: ctx.item, owner: obj, ownerEl: el, projection: ctx.projection, view: ctx.view };
+        pass.readState(el, { decls: own }, obj, cctx);
+        addInputs(pass, el, own, obj, ctx);
+        el._sapScope = obj;
+        pass.collectEl(el, plan, cctx);
+        pass.walkScope(el, obj, { root: ctx.root, state: obj, item: ctx.item, ownerEl: el, projection: ctx.projection, view: ctx.view, drawn: true });
+      }
+    }
+  };
+
   // src/ownership.js
   function handlerOwnsInside(el) {
     return !/^(input|textarea|select)$/.test(el.localName) && !el.isContentEditable && !el.hasAttribute("contenteditable") && !el.querySelector("[item],[items],[bind],[contenteditable],[use],[scope],[each],[sap],[detail]");
@@ -2962,7 +3286,8 @@ ${src}` : `"use strict"; return (${src});`;
   var sameRecipe = (a, b) => a[RECIPE] === b[RECIPE] && sameValue(a.args, b.args, true);
   function shown(el) {
     if (!el.isConnected || el.closest("[hidden], dialog:not([open])")) return false;
-    return typeof el.checkVisibility === "function" ? el.checkVisibility() : true;
+    if (typeof el.checkVisibility !== "function" || el.checkVisibility()) return true;
+    return getComputedStyle(el).display === "contents" && (!el.parentElement || shown(el.parentElement));
   }
   function threw(app, el, attr, err) {
     app.diag.error("E74", el, { attr, problem: String(err && err.message || err), fix: "the last good value is kept" });
@@ -3425,6 +3750,8 @@ ${src}` : `"use strict"; return (${src});`;
         continue;
       }
       if (fromOn(cur, field)) return { el: cur, from: cur._sapFrom[field] };
+      const input = inputOn(cur, field);
+      if (input) return { el: cur, input };
       if (cur._sapDetailRow && cur.hasAttribute("detail")) {
         const shown2 = holderOf(cur._sapDetailRow, appRoot, field);
         if (shown2) return shown2;
@@ -3511,12 +3838,21 @@ ${src}` : `"use strict"; return (${src});`;
       if (sub) return makeProxy(sub, appRec, false);
       const held = holderOf(ctxEl, appRec.root, field);
       if (held && held.from) return held.from.value;
+      if (held && held.input) return inputValue(held, appRec, field);
       if (held && held.control) return carrierFor(held.control).read();
       if (held) {
         if (held.decl.transient) return readTransient(held.el, held.decl);
         return readDeclared(held.el, held.decl);
       }
       const snap = ctxEl._sapScope;
+      return snap ? snap[field] : void 0;
+    }
+    function inputValue(held, appRec, field) {
+      if (held.input.kind === "link") {
+        const outer = contextElFor(held.el.parentElement);
+        if (outer) return readField(outer.ctxEl, appRec, held.input.outer);
+      }
+      const snap = held.el._sapScope;
       return snap ? snap[field] : void 0;
     }
     function setStateAttr(el, field, value, decl, appRec) {
@@ -3542,6 +3878,15 @@ ${src}` : `"use strict"; return (${src});`;
     function writeField(ctxEl, appRec, field, value) {
       const held = holderOf(ctxEl, appRec.root, field);
       if (held && held.from) return writeSource(held.from, value, appRec, ctxEl, field);
+      if (held && held.input) {
+        if (held.input.kind === "with") {
+          appRec.diag.error("E68", ctxEl, { attr: held.input.attr, problem: `"${field}" is given by ${held.input.attr}, which the widget only reads`, fix: `link it with bind:${held.input.field} to let the widget change it` });
+          return;
+        }
+        const outer = contextElFor(held.el.parentElement);
+        if (outer) writeField(outer.ctxEl, appRec, held.input.outer, value);
+        return;
+      }
       if (held && held.control) {
         if (!mayWriteRecord(held.control)) return;
         carrierFor(held.control).write(value);
@@ -3648,14 +3993,14 @@ ${src}` : `"use strict"; return (${src});`;
       const decls = declsOf(ctxEl);
       let admitted = true;
       walkOwned(ctxEl, (el) => {
-        if (el.hasAttribute("bind") && el._sapViewBind === void 0 && !mayWriteRecord(el)) admitted = false;
+        if (isBindControl(el) && el._sapViewBind === void 0 && !mayWriteRecord(el)) admitted = false;
       });
       for (const d of decls) {
         if (!mayWriteRecord(ctxEl, { transient: d.transient })) admitted = false;
       }
       if (!admitted) return;
       walkOwned(ctxEl, (el) => {
-        if (el.hasAttribute("bind") && el._sapViewBind === void 0) {
+        if (isBindControl(el) && el._sapViewBind === void 0) {
           const c = carrierFor(el);
           const def = el.getAttribute("default");
           if (c.kind === "checkbox" || c.kind === "radio") {
@@ -3949,7 +4294,7 @@ ${src}` : `"use strict"; return (${src});`;
       if (!newRow) return;
       const composers = [];
       walkOwned(formEl, (el) => {
-        if (el.hasAttribute("bind")) composers.push(el);
+        if (isBindControl(el)) composers.push(el);
       });
       for (const c of composers) {
         if (c.type === "radio" && !c.checked) continue;
@@ -4052,9 +4397,9 @@ ${src}` : `"use strict"; return (${src});`;
       const form = e.target;
       const appRec = runtime2.appFor(form);
       if (!appRec) return;
-      if (![...form.querySelectorAll("[bind]")].every((c) => mayWriteRecord(c))) return;
+      if (![...form.querySelectorAll("[bind]:not([use])")].every((c) => mayWriteRecord(c))) return;
       setTimeout(() => {
-        form.querySelectorAll("[bind]").forEach((c) => {
+        form.querySelectorAll("[bind]:not([use])").forEach((c) => {
           c.dispatchEvent(new Event("input", { bubbles: true }));
           c.dispatchEvent(new Event("change", { bubbles: true }));
         });
@@ -4114,7 +4459,7 @@ ${src}` : `"use strict"; return (${src});`;
     if (/^x-for$|^v-for$/.test(n2)) return `use items="name" on the container and item template on the row`;
     if (/^x-data$/.test(n2)) return `declare state with state= / bind / items (no JS state object)`;
     if (/^x-init$/.test(n2)) return `use a <script> or onclick + Sap(this)`;
-    if (/^bind:/.test(n2)) return `use bind="field"; one-way paint is attr:NAME="expr"`;
+    if (/^bind:/.test(n2)) return `use bind="field" on a control; bind:FIELD gives a value to a widget on an element with use`;
     if (/^x-/.test(n2) || /^v-/.test(n2)) return `this is a foreign-dialect attribute; Sap has no x-/v- attributes`;
     return null;
   }
@@ -4349,10 +4694,16 @@ ${src}` : `"use strict"; return (${src});`;
     const needs = /* @__PURE__ */ new Map();
     for (const [owner, g] of groups) {
       for (const c of g.list) {
+        const need = (src) => src && src !== g && (needs.get(g) || needs.set(g, /* @__PURE__ */ new Set()).get(g)).add(src);
+        const around = c.ctx && c.ctx.state !== owner ? c.ctx.state : null;
         for (const dep of c.entry.deps.state) {
-          if (g.names.has(dep)) continue;
-          const src = outerCalcGroup(groups, owner, dep);
-          if (src) (needs.get(g) || needs.set(g, /* @__PURE__ */ new Set()).get(g)).add(src);
+          if (!c.input && g.names.has(dep)) continue;
+          const here = around && groups.get(around);
+          need(outerCalcGroup(groups, owner, dep) || (here && here.names.has(dep) ? here : around && outerCalcGroup(groups, around, dep)));
+        }
+        if (c.input && c.ctx.item) {
+          const row = groups.get(c.ctx.item);
+          if (row && [...c.entry.deps.item].some((d) => row.names.has(d))) need(row);
         }
       }
     }
@@ -4407,247 +4758,14 @@ ${src}` : `"use strict"; return (${src});`;
             clearBeacon(c.el);
           } catch (err) {
             c.owner[c.name] = void 0;
-            app.diag.error("E24", c.el, { attr: "calc:" + c.name, expr: c.entry.src, problem: String(err.message) });
+            app.diag.error("E24", c.el, { attr: c.attr || "calc:" + c.name, expr: c.entry.src, problem: String(err.message) });
             setBeacon(c.el, err.sapCode || "E24");
           }
         }
       }
+      pass.calcsDone = true;
       pass.stats.calcs = pass.calcs.length;
       pass.stats.lists = groups.size;
-    }
-  };
-
-  // src/features/use.js
-  var MAX_DEPTH = 100;
-  var NO_DRAW = /^(AREA|BASE|BR|COL|EMBED|HR|IMG|INPUT|LINK|META|SOURCE|TRACK|WBR|TEXTAREA|SELECT|OPTION|SCRIPT|STYLE|TITLE|TEMPLATE|IFRAME)$/;
-  function fingerprint(pass, tmpl) {
-    const seen = pass.useFp || (pass.useFp = /* @__PURE__ */ new Map());
-    if (seen.has(tmpl)) return seen.get(tmpl);
-    let h = 2166136261;
-    const add = (s) => {
-      for (let i = 0; i < s.length; i++) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-    };
-    const walk = (n2) => {
-      if (n2.nodeType === 1) {
-        add("<" + n2.tagName);
-        for (const a of n2.attributes) add(" " + a.name + "=" + a.value);
-        add(">");
-        for (let c = (n2.content || n2).firstChild; c; c = c.nextSibling) walk(c);
-        add("</>");
-      } else if (n2.nodeType === 3) add("#" + n2.data);
-      else if (n2.nodeType === 8) add("!" + n2.data);
-    };
-    if (tmpl.hasAttribute("state")) add("state=" + tmpl.getAttribute("state"));
-    if (tmpl.content.firstElementChild) walk(tmpl.content.firstElementChild);
-    const fp = (h >>> 0).toString(36);
-    seen.set(tmpl, fp);
-    return fp;
-  }
-  function templateDecls(tmpl) {
-    const src = tmpl.getAttribute("state") || "";
-    if (tmpl._sapDeclSrc !== src) {
-      tmpl._sapDeclSrc = src;
-      tmpl._sapDecls = parseStateDecl(src);
-    }
-    return tmpl._sapDecls;
-  }
-  function templatesOf(pass) {
-    if (pass.useTemplates) return pass.useTemplates;
-    const found = /* @__PURE__ */ new Map();
-    const twice = [];
-    const top = pass.root.getRootNode();
-    const places = [top.querySelectorAll ? top : pass.root];
-    const doc = pass.root.ownerDocument;
-    if (top.nodeType === 1 && doc) places.push(doc);
-    for (const t of places.flatMap((p) => [...p.querySelectorAll("template[name]")])) {
-      const up = t.parentElement;
-      if (up && up.closest("[sap-ignore], [template], [cms-template]")) continue;
-      const app = up ? up.closest("[sap]") : null;
-      if (app && app !== pass.root) continue;
-      const name = t.getAttribute("name");
-      const local = app === pass.root;
-      const prev = found.get(name);
-      if (!prev || local && !prev.local) found.set(name, { t, local });
-      else if (prev.local === local) twice.push({ t, name, local });
-    }
-    for (const { t, name, local } of twice) {
-      if (local || !found.get(name).local) {
-        pass.app.diag.error("E62", t, { attr: "name", problem: `two <template name="${name}"> in one app; the first one is used`, fix: "rename one of them" });
-      }
-    }
-    pass.useTemplates = new Map([...found].map(([name, v]) => [name, v.t]));
-    return pass.useTemplates;
-  }
-  function useTemplate(pass, el, name) {
-    const all = templatesOf(pass);
-    const tmpl = all.get(name);
-    if (!tmpl) {
-      pass.app.diag.error("E60", el, {
-        attr: "use",
-        expr: name,
-        problem: `no <template name="${name}"> found; the element keeps what it holds`,
-        didYouMean: didYouMean(name, [...all.keys()])
-      });
-      return null;
-    }
-    const checked = pass.useChecked || (pass.useChecked = /* @__PURE__ */ new Map());
-    if (!checked.has(tmpl)) checked.set(tmpl, problemOf(tmpl, all));
-    const problem = checked.get(tmpl);
-    if (problem) {
-      pass.app.diag.error("E61", el, { attr: "use", expr: name, problem, fix: `give <template name="${name}"> exactly one element root` });
-      return null;
-    }
-    return tmpl;
-  }
-  function problemOf(tmpl, all) {
-    const content = tmpl.content;
-    for (const n2 of content.childNodes) {
-      if (n2.nodeType === 3 && n2.textContent.trim()) return "text sits at the root of the template";
-    }
-    if (content.children.length !== 1) return `a named template needs exactly one element root, found ${content.children.length}`;
-    for (const el of [content.firstElementChild, ...content.firstElementChild.querySelectorAll("*")]) {
-      const kept3 = keptInside(el, all);
-      if (kept3) return `<${el.tagName.toLowerCase()}> inside the template ${kept3}; drawn insides are drawn again from the template, so a value kept there is never saved`;
-    }
-    return null;
-  }
-  var saves = (decls) => decls.some((d) => !d.transient);
-  function rowProblem(pass, source, named) {
-    const checked = pass.rowChecked || (pass.rowChecked = /* @__PURE__ */ new Map());
-    if (checked.has(source)) return checked.get(source);
-    let problem = null;
-    if (named && saves(templateDecls(source))) problem = `<template name="${named}"> declares saved fields`;
-    const root = source.content.firstElementChild;
-    for (const el of problem || !root ? [] : [root, ...root.querySelectorAll("*")]) {
-      const kept3 = keptInside(el, templatesOf(pass));
-      if (kept3) {
-        problem = `<${el.tagName.toLowerCase()}> in the row ${kept3}`;
-        break;
-      }
-    }
-    checked.set(source, problem);
-    return problem;
-  }
-  function keptInside(el, all) {
-    if (el.hasAttribute("items")) return "is a saved list (items=)";
-    if (el.hasAttribute("item")) return "is a saved row (item)";
-    if (saves(parseStateDecl(el.getAttribute("state") || ""))) return "declares saved fields; mark them :transient or declare them on the template";
-    if (el.hasAttribute("persist")) return "has persist";
-    const ce = el.getAttribute("contenteditable");
-    if ((ce !== null && ce !== "false" || el.hasAttribute("edit-mode-contenteditable")) && !el.hasAttribute("bind")) return "is editable text with no bind";
-    if (isUseHost(el)) {
-      const inner = all.get(el.getAttribute("use"));
-      if (inner && saves(templateDecls(inner))) return `uses "${el.getAttribute("use")}", which keeps saved fields`;
-    }
-    if (el.hasAttribute("bind") && !el.hasAttribute("transient")) {
-      const scope = el.parentElement && el.parentElement.closest("[scope], [use]:not([each])");
-      if (scope) {
-        const field = el.getAttribute("bind");
-        if (scope.hasAttribute("from:" + field)) return null;
-        const decl = parseStateDecl(scope.getAttribute("state") || "").find((d) => d.name === field);
-        if (!decl || !decl.transient) return `binds "${field}" in a scope of its own; add transient to the control`;
-      }
-    }
-    return null;
-  }
-  function drawsAbove(el, name, each) {
-    let n2 = 0;
-    for (let cur = el.parentElement; cur; cur = cur.parentElement) {
-      if (!each && cur._sapEachRow) break;
-      if (cur.getAttribute("use") === name && (each ? cur.hasAttribute("each") : isUseHost(cur))) n2++;
-      if (cur.hasAttribute("sap")) break;
-    }
-    return n2;
-  }
-  function tooDeep(pass, el, name) {
-    if (drawsAbove(el, name, true) < MAX_DEPTH) return false;
-    pass.app.diag.error("E63", el, { attr: "use", expr: name, problem: `each with use="${name}" is nested more than ${MAX_DEPTH} levels deep; the list keeps its last good rows` });
-    return true;
-  }
-  function paintsText(el) {
-    for (const a of el.attributes) if (a.name === "text" || a.name.startsWith("text:")) return true;
-    return false;
-  }
-  function hasOwnContent(host2, drawn) {
-    for (let n2 = host2.firstChild; n2; n2 = n2.nextSibling) {
-      if (n2 === drawn) continue;
-      if (n2.nodeType === 1 || n2.nodeType === 3 && n2.textContent.trim()) return true;
-    }
-    return false;
-  }
-  function drawnRootOf(pass, host2, tmpl, ctx) {
-    let drawn = null;
-    for (let c = host2.firstElementChild; c; c = c.nextElementSibling) if (c.hasAttribute("sap-drawn")) {
-      drawn = c;
-      break;
-    }
-    if (hasOwnContent(host2, drawn)) {
-      pass.app.diag.error("E65", host2, {
-        attr: "use",
-        expr: host2.getAttribute("use"),
-        problem: "this element holds content of its own, which the template would draw over",
-        fix: "move that content out of the element, or into the template"
-      });
-      return null;
-    }
-    const fp = fingerprint(pass, tmpl);
-    const blueprint = tmpl.content.firstElementChild;
-    const emptied = blueprint.firstChild && !drawn?.firstChild && !paintsText(blueprint);
-    if (drawn && drawn.getAttribute("sap-drawn") === fp && (drawn._sapFp === void 0 || drawn._sapFp === fp) && !emptied) {
-      drawn._sapFp = fp;
-      return drawn;
-    }
-    const fresh = host2.ownerDocument.importNode(blueprint, true);
-    fresh.setAttribute("sap-drawn", fp);
-    fresh._sapFp = fp;
-    if (drawn) drawn.replaceWith(fresh);
-    else host2.appendChild(fresh);
-    drainPlans();
-    if (ctx.view) pass.viewDraws++;
-    else pass.draws++;
-    return fresh;
-  }
-  function cannotHold(pass, el, name) {
-    pass.app.diag.error("E66", el, {
-      attr: "use",
-      expr: name,
-      problem: "use needs an element that can hold a drawn copy: not a saved row, saved list, detail panel or app root, and not an element such as <input>, <textarea> or <img>",
-      fix: "put use on an element inside it, or on a <div> or <span>"
-    });
-  }
-  var useFeature = {
-    name: "use",
-    order: 25,
-    collect(pass, el, plan) {
-      if (plan.use != null && !plan.each && !isUseHost(el)) cannotHold(pass, el, plan.use);
-      return false;
-    },
-    boundary: {
-      use(pass, el, plan, parentObj, ctx) {
-        if (NO_DRAW.test(el.tagName)) return cannotHold(pass, el, plan.use);
-        const name = el.getAttribute("use");
-        if (drawsAbove(el, name, false)) {
-          pass.app.diag.error("E63", el, { attr: "use", expr: name, problem: `<template name="${name}"> draws itself; it is not drawn again here` });
-          return;
-        }
-        const tmpl = useTemplate(pass, el, name);
-        if (!tmpl) return;
-        const drawn = drawnRootOf(pass, el, tmpl, ctx);
-        if (!drawn) return;
-        el._sapUseDecls = templateDecls(tmpl);
-        const obj = Object.create(ctx.state);
-        const scopeName = el.getAttribute("scope");
-        if (scopeName) parentObj[scopeName] = obj;
-        const own = declsOf(el);
-        const cctx = { root: ctx.root, state: obj, item: ctx.item, owner: obj, ownerEl: el, projection: ctx.projection, view: ctx.view };
-        pass.readState(el, { decls: own }, obj, cctx);
-        el._sapScope = obj;
-        pass.collectEl(el, plan, cctx);
-        pass.walkScope(el, obj, { root: ctx.root, state: obj, item: ctx.item, ownerEl: el, projection: ctx.projection, view: ctx.view, drawn: true });
-      }
     }
   };
 
@@ -4942,6 +5060,7 @@ ${src}` : `"use strict"; return (${src});`;
     order: 60,
     collect(pass, el, plan, ctx) {
       if (ctx.drawn && plan.bind != null && !isComposer(el)) {
+        if (el._sapViewBind === "from" && ctx.ownerEl && ctx.ownerEl.hasAttribute("from:" + plan.bind)) return;
         el._sapViewBind = "host";
         pass.paints.push({ def: { kind: "projection", field: plan.bind, from: "host" }, el, ctx });
         return;
@@ -4974,6 +5093,7 @@ ${src}` : `"use strict"; return (${src});`;
         if (def.from === "host") {
           const held = holderOf(p.ctx.ownerEl, app.root, def.field);
           if (held && held.from) return applyProjection(p.el, held.from.value) + unsaved(p.el);
+          if (held && held.input) return applyProjection(p.el, held.el._sapScope ? held.el._sapScope[def.field] : "") + unsaved(p.el);
           if (!held) {
             p.el._sapViewBind = null;
             app.diag.error("E43", p.el, {
@@ -5033,9 +5153,9 @@ ${src}` : `"use strict"; return (${src});`;
     withCopyKeys(() => runPass({ root, name: "at-rest", diag, _state: null, _stats: null, _passes: 0, _changes: false }, { trigger: "rest" }));
     for (const panel of root.querySelectorAll("[detail]")) {
       if (!panel._sapEmptied) continue;
-      for (const el of panel.querySelectorAll("[bind]")) blankControl(el);
+      for (const el of panel.querySelectorAll("[bind]")) if (isBindControl(el) && !isComposer(el) && !kept2(el)) blankControl(el);
       for (const el of panel.querySelectorAll("[sap-error]")) {
-        if (el.hasAttribute("text")) el.textContent = "";
+        if ([...el.attributes].some((a) => a.name === "text" || a.name.startsWith("text:"))) el.textContent = "";
         el.removeAttribute("sap-error");
       }
     }
@@ -5128,6 +5248,7 @@ ${src}` : `"use strict"; return (${src});`;
   registerFullFeatures();
   addLintCheck((el, halt, claimed) => {
     for (const a of el.attributes) {
+      if (a.name.startsWith("bind:") && isUseHost(el)) continue;
       const teach = teachForAttr(a.name);
       if (!teach) continue;
       halt("E01", el, {

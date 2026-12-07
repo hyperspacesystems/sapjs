@@ -3,6 +3,7 @@
 
 import { serializeControlToAttributes } from "./control-serialize.js";
 import { regionSkipsSave } from "./platform.js";
+import { unsavedBind } from "./dom.js";
 
 function kindOf(el) {
   const tag = el.tagName;
@@ -88,7 +89,7 @@ function writeBy(el, kind, v) {
 // passwords) is never serialized: its value lives only in the live property, so
 // we strip the attributes instead of writing them.
 function mirror(el) {
-  if (el.hasAttribute("transient")) {
+  if (unsavedBind(el)) {
     el.removeAttribute("value");
     el.removeAttribute("checked");
     el.removeAttribute("data-value");

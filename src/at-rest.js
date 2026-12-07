@@ -11,7 +11,7 @@ import { runPass } from "./pass.js";
 import { rehydrateControlFromAttributes, finalizeControlForSave } from "./control-serialize.js";
 import { insideClosedBoundary } from "./registry.js";
 import { capability, MODE_CHANGED, PLATFORM_READY } from "./platform.js";
-import { transientBind, withCopyKeys } from "./dom.js";
+import { transientBind, withCopyKeys, isBindControl, isComposer } from "./dom.js";
 
 const CHOICE = /^(checkbox|radio)$/;
 
@@ -58,10 +58,11 @@ function paintRoot(root, lint) {
   withCopyKeys(() => runPass({ root, name: "at-rest", diag, _state: null, _stats: null, _passes: 0, _changes: false }, { trigger: "rest" }));
   for (const panel of root.querySelectorAll("[detail]")) {
     if (!panel._sapEmptied) continue;
-    for (const el of panel.querySelectorAll("[bind]")) blankControl(el);
+    // A composer keeps its authored default: it shows no record.
+    for (const el of panel.querySelectorAll("[bind]")) if (isBindControl(el) && !isComposer(el) && !kept(el)) blankControl(el);
     // A paint the empty record cannot work out keeps nothing of the last record.
     for (const el of panel.querySelectorAll("[sap-error]")) {
-      if (el.hasAttribute("text")) el.textContent = "";
+      if ([...el.attributes].some((a) => a.name === "text" || a.name.startsWith("text:"))) el.textContent = "";
       el.removeAttribute("sap-error");
     }
   }

@@ -74,6 +74,14 @@ function inDetail(el, host = null) {
 }
 const DETAIL_CONTROL = new Set(["value", "checked", "data-value"]);
 
+// An option of a bound select inside a detail= panel: which one is selected is the
+// open record's.
+function detailOption(el, host = null) {
+  if (el.localName !== "option") return false;
+  const select = (el.parentElement || host)?.closest("select[bind]");
+  return !!select && inDetail(select);
+}
+
 function recordOwnsFormState(el) {
   return el.hasAttribute("bind") || el.hasAttribute("persist") || !!el.closest("select[bind]");
 }
@@ -190,7 +198,8 @@ export function ownsAttr(el, name, host = null, live = null) {
   if (name === "data-key" && drawnRoot(el) && el.parentElement.hasAttribute("each")) return !!appOf(el, host);
   if (NEVER.has(name)) return false;
   if (el.hasAttribute("detail") && (name === "hidden" || name === "open")) return !!appOf(el, host);
-  if (DETAIL_CONTROL.has(name) && el.hasAttribute("bind") && inDetail(el, host)) return !!appOf(el, host);
+  if (DETAIL_CONTROL.has(name) && el.hasAttribute("bind") && !useHost(el) && inDetail(el, host)) return !!appOf(el, host);
+  if (name === "selected" && detailOption(el, host)) return !!appOf(el, host);
   if (FORM_STATE.has(name) && recordOwnsFormState(el)) return false;
   if (name === "hidden") return paintsHidden(el) && !!appOf(el, host);
   return el.hasAttribute("attr:" + name) && !declares(el, name) && !!appOf(el, host);
@@ -233,10 +242,12 @@ function enginePaints(el, out) {
   }
   if (paintsHidden(el) || el.hasAttribute("detail")) add("attrs", "hidden");
   if (el.hasAttribute("detail") && el.localName === "dialog") add("attrs", "open");
-  if (el.hasAttribute("bind") && inDetail(el)) {
+  if (el.hasAttribute("bind") && !useHost(el) && inDetail(el)) {
     for (const a of DETAIL_CONTROL) add("attrs", a);
-    if (el.localName === "textarea") out.text = true;
+    // A textarea, or a bound element that is no form control, shows the record as text.
+    if (!/^(input|select)$/.test(el.localName)) out.text = true;
   }
+  if (detailOption(el)) add("attrs", "selected");
   if (el.hasAttribute(BEACON)) add("attrs", BEACON);
   // A named template drawn inside a use host: the engine draws all of it again from the
   // template, so its whole inside is painted.

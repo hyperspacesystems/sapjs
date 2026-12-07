@@ -7,7 +7,36 @@
 
 import { parseStateDecl, isUseHost, declsOf } from "../dom.js";
 import { drainPlans } from "../plan.js";
-import { didYouMean } from "../errors.js";
+import { didYouMean, setBeacon } from "../errors.js";
+import { compile, runWith } from "../compile.js";
+import { engineDirective } from "../registry.js";
+
+// What a use host gives its template. bind:FIELD="outer" links the widget's field to a
+// field around the host, in both directions, and a bare bind is bind:value. with:FIELD
+// gives it a value the caller computes on every pass. Attribute names arrive lowercased,
+// so field is matched to the template's declarations without case.
+export function inputsOf(host) {
+  const out = [];
+  for (const a of host.attributes) {
+    if (a.name === "bind") out.push({ field: "value", kind: "link", outer: a.value.trim(), attr: "bind" });
+    else if (a.name.startsWith("bind:")) out.push({ field: a.name.slice(5), kind: "link", outer: a.value.trim(), attr: a.name });
+    else if (a.name.startsWith("with:")) out.push({ field: a.name.slice(5), kind: "with", src: a.value, attr: a.name });
+  }
+  return out;
+}
+
+// The input a use host gives for field, or null.
+export function inputOn(el, field) {
+  if (!isUseHost(el)) return null;
+  const f = field.toLowerCase();
+  return inputsOf(el).find((i) => i.field === f) || null;
+}
+
+// The inputs a host gives its template. Read from the host's attributes when it is
+// drawn; registered so a plan knows an element carries one.
+engineDirective("bind:", "inputs", (name) => ({ name }));
+engineDirective("with:", "inputs", (name) => ({ name }));
+const FIELD_NAME = /^[A-Za-z_$][\w$]*$/;
 
 const MAX_DEPTH = 100;
 const NO_DRAW = /^(AREA|BASE|BR|COL|EMBED|HR|IMG|INPUT|LINK|META|SOURCE|TRACK|WBR|TEXTAREA|SELECT|OPTION|SCRIPT|STYLE|TITLE|TEMPLATE|IFRAME)$/;
@@ -135,7 +164,7 @@ export function rowProblem(pass, source, named) {
   if (named && saves(templateDecls(source))) problem = `<template name="${named}"> declares saved fields`;
   const root = source.content.firstElementChild;
   for (const el of problem || !root ? [] : [root, ...root.querySelectorAll("*")]) {
-    const kept = keptInside(el, templatesOf(pass));
+    const kept = keptInside(el, templatesOf(pass), root);
     if (kept) { problem = `<${el.tagName.toLowerCase()}> in the row ${kept}`; break; }
   }
   checked.set(source, problem);
@@ -144,7 +173,7 @@ export function rowProblem(pass, source, named) {
 
 // Why el would keep a saved value inside drawn insides, or null. Only the host keeps
 // values: unsaved (transient) fields are fine anywhere.
-function keptInside(el, all) {
+function keptInside(el, all, rowRoot = null) {
   if (el.hasAttribute("items")) return "is a saved list (items=)";
   if (el.hasAttribute("item")) return "is a saved row (item)";
   if (saves(parseStateDecl(el.getAttribute("state") || ""))) return "declares saved fields; mark them :transient or declare them on the template";
@@ -152,12 +181,17 @@ function keptInside(el, all) {
   const ce = el.getAttribute("contenteditable");
   if (((ce !== null && ce !== "false") || el.hasAttribute("edit-mode-contenteditable")) && !el.hasAttribute("bind")) return "is editable text with no bind";
   if (isUseHost(el)) {
+    // A field given by bind: is saved in the field around the host, and one given by
+    // with: is never written: neither keeps a value in the host.
+    const linked = new Set(inputsOf(el).map((i) => i.field));
     const inner = all.get(el.getAttribute("use"));
-    if (inner && saves(templateDecls(inner))) return `uses "${el.getAttribute("use")}", which keeps saved fields`;
+    if (inner && saves(templateDecls(inner).filter((d) => !linked.has(d.name.toLowerCase())))) return `uses "${el.getAttribute("use")}", which keeps saved fields`;
+    return null;
   }
   if (el.hasAttribute("bind") && !el.hasAttribute("transient")) {
     const scope = el.parentElement && el.parentElement.closest("[scope], [use]:not([each])");
-    if (scope) {
+    // A bind under the root scope of a row of each shows the row's record.
+    if (scope && scope !== rowRoot) {
       const field = el.getAttribute("bind");
       // A bind on a from: field shows the source and keeps nothing.
       if (scope.hasAttribute("from:" + field)) return null;
@@ -237,6 +271,60 @@ function drawnRootOf(pass, host, tmpl, ctx) {
   return fresh;
 }
 
+// Each input becomes a calc on the widget's scope that runs in the caller's scope: a
+// with: runs its expression, a bind: reads the field around the host (the row's record
+// first, as a bind there would), so the widget sees it in the same pass. A write to a
+// linked field goes to the field around the host (scope.js), never to the host.
+function addInputs(pass, host, decls, obj, ctx) {
+  const diag = pass.app.diag;
+  const given = new Set();
+  for (const input of inputsOf(host)) {
+    const decl = decls.find((d) => d.name.toLowerCase() === input.field);
+    if (!decl) {
+      diag.error("E67", host, {
+        attr: input.attr,
+        problem: `<template name="${host.getAttribute("use")}"> declares no field "${input.field}"`,
+        didYouMean: didYouMean(input.field, decls.map((d) => d.name)),
+        fix: "give an input only for a field the template declares in state=",
+      });
+      continue;
+    }
+    if (given.has(decl.name) || host.hasAttribute(decl.attr)) {
+      diag.error("E69", host, { attr: input.attr, problem: `"${decl.name}" is given more than once on this element`, fix: "give each field one value: a fixed attribute, bind: or with:" });
+      if (given.has(decl.name)) continue;
+    }
+    given.add(decl.name);
+    let entry;
+    if (input.kind === "link") {
+      if (!FIELD_NAME.test(input.outer)) {
+        diag.error("E67", host, { attr: input.attr, expr: input.outer, problem: `${input.attr} takes the name of a field around the element, such as ${input.attr}="nights"` });
+        continue;
+      }
+      const q = JSON.stringify(input.outer);
+      entry = compile(`item && typeof item === "object" && ${q} in item ? item.${input.outer} : state.${input.outer}`);
+    } else {
+      entry = compile(input.src);
+    }
+    const c = { owner: obj, ownerEl: host, name: decl.name, entry, def: { name: decl.name, entry }, el: host, ctx, input: true, attr: input.attr };
+    // Rows of each are drawn after the calcs ran, once every value around them is known.
+    if (pass.calcsDone) inputNow(pass, c);
+    else {
+      obj[decl.name] = undefined;
+      pass.calcs.push(c);
+    }
+  }
+}
+
+function inputNow(pass, c) {
+  try {
+    c.owner[c.name] = runWith(c.entry, c.ctx.state, c.ctx.item, c.el, c.ctx.root);
+  } catch (err) {
+    c.owner[c.name] = undefined;
+    pass.app.diag.error("E24", c.el, { attr: c.attr, expr: c.entry.src, problem: String(err.message) });
+    setBeacon(c.el, "E24");
+  }
+}
+
 function cannotHold(pass, el, name) {
   pass.app.diag.error("E66", el, {
     attr: "use", expr: name,
@@ -250,6 +338,10 @@ export const useFeature = {
   order: 25,
   collect(pass, el, plan) {
     if (plan.use != null && !plan.each && !isUseHost(el)) cannotHold(pass, el, plan.use);
+    if (plan.inputs && !isUseHost(el)) {
+      const attr = [...el.attributes].find((a) => a.name.startsWith("bind:") || a.name.startsWith("with:")).name;
+      pass.app.diag.error("E67", el, { attr, problem: `${attr} gives a value to a widget, so it belongs on an element with use="NAME"`, fix: "move it to the element with use, or use bind or calc: here" });
+    }
     return false;
   },
   boundary: {
@@ -271,6 +363,7 @@ export const useFeature = {
       const own = declsOf(el);
       const cctx = { root: ctx.root, state: obj, item: ctx.item, owner: obj, ownerEl: el, projection: ctx.projection, view: ctx.view };
       pass.readState(el, { decls: own }, obj, cctx);
+      addInputs(pass, el, own, obj, ctx);
       el._sapScope = obj;
       pass.collectEl(el, plan, cctx);
       // Drawn insides are a view of the host: a bind there paints the host's field and
