@@ -3087,7 +3087,7 @@ ${src}` : `"use strict"; return (${src});`;
             continue;
           }
           const f = { def, el, ctx, owner, map, attr };
-          if (!map[def.name] && pass.trigger !== "rest") firstRun(pass, f);
+          if (!map[def.name] && (pass.trigger !== "rest" || pass.intakeDone)) firstRun(pass, f);
           const run2 = map[def.name];
           owner[def.name] = run2 ? run2.value : void 0;
           if (run2 && !run2.def[CLOCK] && !sameValue(run2.value, run2.rest)) pass.restless = true;
@@ -3117,6 +3117,7 @@ ${src}` : `"use strict"; return (${src});`;
         f.owner[f.def.name] = run2.value;
         if (!run2.def[CLOCK] && !sameValue(run2.value, run2.rest)) pass.restless = true;
       }
+      pass.intakeDone = true;
     },
     afterPaint(pass) {
       if (pass.trigger === "rest") return;
@@ -3198,6 +3199,7 @@ ${src}` : `"use strict"; return (${src});`;
               }
             };
             live.add(rec);
+            if (handlerOwnsInside(m.el)) m.el.replaceChildren();
             try {
               rec.handle = handler(m.el, input);
               clearBeacon(m.el);
@@ -4446,7 +4448,10 @@ ${src}` : `"use strict"; return (${src});`;
     const found = /* @__PURE__ */ new Map();
     const twice = [];
     const top = pass.root.getRootNode();
-    for (const t of (top.querySelectorAll ? top : pass.root).querySelectorAll("template[name]")) {
+    const places = [top.querySelectorAll ? top : pass.root];
+    const doc = pass.root.ownerDocument;
+    if (top.nodeType === 1 && doc) places.push(doc);
+    for (const t of places.flatMap((p) => [...p.querySelectorAll("template[name]")])) {
       const up = t.parentElement;
       if (up && up.closest("[sap-ignore], [template], [cms-template]")) continue;
       const app = up ? up.closest("[sap]") : null;
@@ -4499,6 +4504,22 @@ ${src}` : `"use strict"; return (${src});`;
     return null;
   }
   var saves = (decls) => decls.some((d) => !d.transient);
+  function rowProblem(pass, source, named) {
+    const checked = pass.rowChecked || (pass.rowChecked = /* @__PURE__ */ new Map());
+    if (checked.has(source)) return checked.get(source);
+    let problem = null;
+    if (named && saves(templateDecls(source))) problem = `<template name="${named}"> declares saved fields`;
+    const root = source.content.firstElementChild;
+    for (const el of problem || !root ? [] : [root, ...root.querySelectorAll("*")]) {
+      const kept3 = keptInside(el, templatesOf(pass));
+      if (kept3) {
+        problem = `<${el.tagName.toLowerCase()}> in the row ${kept3}`;
+        break;
+      }
+    }
+    checked.set(source, problem);
+    return problem;
+  }
   function keptInside(el, all) {
     if (el.hasAttribute("items")) return "is a saved list (items=)";
     if (el.hasAttribute("item")) return "is a saved row (item)";
@@ -4514,6 +4535,7 @@ ${src}` : `"use strict"; return (${src});`;
       const scope = el.parentElement && el.parentElement.closest("[scope], [use]:not([each])");
       if (scope) {
         const field = el.getAttribute("bind");
+        if (scope.hasAttribute("from:" + field)) return null;
         const decl = parseStateDecl(scope.getAttribute("state") || "").find((d) => d.name === field);
         if (!decl || !decl.transient) return `binds "${field}" in a scope of its own; add transient to the control`;
       }
@@ -4657,6 +4679,16 @@ ${src}` : `"use strict"; return (${src});`;
     const blueprint = source && source.content.children.length === 1 ? source.content.firstElementChild : null;
     if (!blueprint) {
       app.diag.error("E42", el, { attr: "each", problem: "each needs one <template> child with exactly one element root" });
+      return 0;
+    }
+    const kept3 = rowProblem(pass, source, named);
+    if (kept3) {
+      app.diag.error("E61", el, {
+        attr: named ? "use" : "each",
+        expr: named || void 0,
+        problem: `${kept3}; rows of each are drawn again from their template, so a value kept in a row is never saved`,
+        fix: "mark the field :transient, or keep the value on the record"
+      });
       return 0;
     }
     const src = el.getAttribute("each");

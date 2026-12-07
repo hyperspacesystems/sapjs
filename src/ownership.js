@@ -54,6 +54,18 @@ export function handlerOwnsInside(el) {
     !el.querySelector("[item],[items],[bind],[contenteditable],[use],[scope],[each],[sap],[detail]");
 }
 
+// True when node sits inside an element of an app whose insides a mount: handler
+// draws: what changes there is the handler's drawing, never an edit.
+export function insideHandlerDrawing(node) {
+  for (let el = node && (node.nodeType === 1 ? node : node.parentElement); el; el = el.parentElement) {
+    for (const a of el.attributes) {
+      if (a.name.startsWith("mount:")) return handlerOwnsInside(el) && !!appOf(el);
+    }
+    if (el.hasAttribute("sap")) return false;
+  }
+  return false;
+}
+
 // A control inside a detail= panel shows the open record: its value is painted, like
 // the panel's hidden and open, so no merge or comparison reads one tab's open record.
 function inDetail(el, host = null) {

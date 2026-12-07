@@ -240,8 +240,9 @@ export const sourcesFeature = {
           continue;
         }
         const f = { def, el, ctx, owner, map, attr };
-        // The copy a save paints makes its runs after intake, once every bind is read.
-        if (!map[def.name] && pass.trigger !== "rest") firstRun(pass, f);
+        // The copy a save paints makes its runs after intake, once every bind is read;
+        // rows of each are read after intake, so theirs start here.
+        if (!map[def.name] && (pass.trigger !== "rest" || pass.intakeDone)) firstRun(pass, f);
         const run = map[def.name];
         owner[def.name] = run ? run.value : undefined;
         if (run && !run.def[CLOCK] && !sameValue(run.value, run.rest)) pass.restless = true;
@@ -272,6 +273,7 @@ export const sourcesFeature = {
       f.owner[f.def.name] = run.value;
       if (!run.def[CLOCK] && !sameValue(run.value, run.rest)) pass.restless = true;
     }
+    pass.intakeDone = true;
   },
   afterPaint(pass) {
     if (pass.trigger === "rest") return;
@@ -351,6 +353,9 @@ export const sourcesFeature = {
             } catch { /* a teardown that throws changes nothing */ }
           };
           live.add(rec);
+          // What the element holds is what the handler drew before, saved with the file:
+          // the handler draws it again from nothing.
+          if (handlerOwnsInside(m.el)) m.el.replaceChildren();
           try {
             rec.handle = handler(m.el, input);
             clearBeacon(m.el);

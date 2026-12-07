@@ -63,7 +63,11 @@ function templatesOf(pass) {
   // The app's own tree, or the document it is in. A copy of the page that is in no
   // document (a save) is searched from its root.
   const top = pass.root.getRootNode();
-  for (const t of (top.querySelectorAll ? top : pass.root).querySelectorAll("template[name]")) {
+  const places = [top.querySelectorAll ? top : pass.root];
+  // A copy of one app takes the templates outside every app from the page it came from.
+  const doc = pass.root.ownerDocument;
+  if (top.nodeType === 1 && doc) places.push(doc);
+  for (const t of places.flatMap((p) => [...p.querySelectorAll("template[name]")])) {
     const up = t.parentElement;
     if (up && up.closest("[sap-ignore], [template], [cms-template]")) continue;
     const app = up ? up.closest("[sap]") : null;
@@ -122,6 +126,22 @@ function problemOf(tmpl, all) {
 
 const saves = (decls) => decls.some((d) => !d.transient);
 
+// Why the rows drawn from source would keep a saved value, or null. A row of each is
+// drawn again whenever its record comes back, so a value kept in it is never saved.
+export function rowProblem(pass, source, named) {
+  const checked = pass.rowChecked || (pass.rowChecked = new Map());
+  if (checked.has(source)) return checked.get(source);
+  let problem = null;
+  if (named && saves(templateDecls(source))) problem = `<template name="${named}"> declares saved fields`;
+  const root = source.content.firstElementChild;
+  for (const el of problem || !root ? [] : [root, ...root.querySelectorAll("*")]) {
+    const kept = keptInside(el, templatesOf(pass));
+    if (kept) { problem = `<${el.tagName.toLowerCase()}> in the row ${kept}`; break; }
+  }
+  checked.set(source, problem);
+  return problem;
+}
+
 // Why el would keep a saved value inside drawn insides, or null. Only the host keeps
 // values: unsaved (transient) fields are fine anywhere.
 function keptInside(el, all) {
@@ -139,6 +159,8 @@ function keptInside(el, all) {
     const scope = el.parentElement && el.parentElement.closest("[scope], [use]:not([each])");
     if (scope) {
       const field = el.getAttribute("bind");
+      // A bind on a from: field shows the source and keeps nothing.
+      if (scope.hasAttribute("from:" + field)) return null;
       const decl = parseStateDecl(scope.getAttribute("state") || "").find((d) => d.name === field);
       if (!decl || !decl.transient) return `binds "${field}" in a scope of its own; add transient to the control`;
     }

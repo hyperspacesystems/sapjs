@@ -5,7 +5,7 @@
 
 import { planOf, drainPlans } from "../plan.js";
 import { compile, run, runWith } from "../compile.js";
-import { useTemplate, tooDeep, fingerprint } from "./use.js";
+import { useTemplate, tooDeep, fingerprint, rowProblem } from "./use.js";
 
 function placeAfter(parent, node, ref) {
   const before = ref.nextSibling;
@@ -47,6 +47,15 @@ function reconcileEach(pass, el, ctx) {
   const blueprint = source && source.content.children.length === 1 ? source.content.firstElementChild : null;
   if (!blueprint) {
     app.diag.error("E42", el, { attr: "each", problem: "each needs one <template> child with exactly one element root" });
+    return 0;
+  }
+  const kept = rowProblem(pass, source, named);
+  if (kept) {
+    app.diag.error("E61", el, {
+      attr: named ? "use" : "each", expr: named || undefined,
+      problem: `${kept}; rows of each are drawn again from their template, so a value kept in a row is never saved`,
+      fix: "mark the field :transient, or keep the value on the record",
+    });
     return 0;
   }
   const src = el.getAttribute("each");
