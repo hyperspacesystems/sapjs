@@ -1,6 +1,6 @@
 {
   "name": "@panphora/sapjs",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "description": "A reactive HTML library where the DOM is the only state store. Structure-first, one write path, transient rebuild. An Alpine alternative built for HTML file apps.",
   "type": "module",
   "main": "src/sap.js",

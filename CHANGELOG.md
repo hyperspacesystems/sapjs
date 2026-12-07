@@ -98,6 +98,55 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-07
+
+### Added
+- Scopes can nest. A scope reads the scopes around it and keeps its own item.
+- Writes and `Sap(el)` find the nearest scope.
+- A scope with no name works.
+- Rows made by `each` get their own scope, and row actions still find their row.
+- Named templates (`<template name>`) can be drawn inside `use` hosts.
+- `use` hosts act as scopes, and templates can be used with `each`.
+- Drawn template copies count as derived content and are saved with a `sap-drawn` fingerprint.
+- Fields can take values over time with `from:` sources: `url`, `storage`, `now`, `task`, `json`, and custom sources.
+- `mount:` handlers run when an element mounts.
+- Widget inputs can be bound with `bind:` and `with:`, and a bare `bind` on a `use` host works.
+
+### Changed
+- Saving paints a copy at rest, so per-tab state never reaches the file. Detail panels no longer need `clay=freeze`.
+- Rows of `each` are saved in the file with `sap-drawn` and `data-key`, adopted by key on open, and left out of merges.
+- Mount checks read named templates.
+- `Sap.debug` pass headers print the scheduler cause.
+- Template and `use` mistakes are reported as errors `E60` to `E66`.
+- Widget input mistakes are reported as errors `E67` to `E69`, including `bind:` off a host or a missing outer field.
+- Persisting an unsaved field reports `E34`, and a row of `each` that would keep a saved value is refused with `E61`.
+
+### Fixed
+- `Sap(el)` works during the mount pass, so an effect that calls it at mount reaches the app.
+- State set in a click matches a paint.
+- A `from:` field on a row reads its rest value on the save copy.
+- Copies made for a single app find shared templates.
+- Closed detail panels clear formatted text and keep composer defaults.
+- Detail options and bound text are painted.
+- `display: contents` scopes start sources.
+- Row calculations wait for outer calculations.
+- `from:` binds on hosts work.
+- Per-tab writes stay in their tab.
+- Per-tab controls keep their authored attributes.
+- Widget links read and write where a `set:` at the host would and take the template's type and default.
+- `show-when` follows a widget input.
+- `reset` inside a widget resets the linked field.
+- A scope inside a widget passes the widget's fields up.
+- Rows allow binds of fields an outer row scope keeps transient.
+- `mount:` handlers draw from an empty element.
+- Handlers that start on an empty element are marked `sap-mounted` and redrawn from empty on open, while authored children stay.
+- Sources that read calculations or widget inputs start after compute.
+- A failing paint on the save copy keeps nothing.
+- CamelCase fields work in dependencies.
+
+### Removed
+- The `W31` warning is retired.
+
 ## [0.11.2] - 2026-11-28
 
 ### Changed
