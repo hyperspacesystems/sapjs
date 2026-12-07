@@ -10,6 +10,7 @@ import {
   declaredDefault, nearestViewRow, ownsField, nearestPlainScope, recordElOf, isComposer,
   isUseHost, declsOf,
 } from "./dom.js";
+import { writeSource } from "./features/sources.js";
 import { carrierFor } from "./carrier.js";
 import { walkOwned } from "./dom.js";
 import { RESERVED, HTML_GLOBALS, didYouMean } from "./errors.js";
@@ -62,14 +63,15 @@ export function holderOf(fromEl, appRoot, field) {
   let cur = nearestScopeEl(fromEl) || appRoot;
   while (cur) {
     if (viewRow && !viewRow.contains(cur)) {
-      const src = recordElOf(viewRow._sapEachItem);
+      const src = recordElOf(viewRow._sapEachItem, appRoot);
       if (src && ownsField(src, field)) return holderOf(src, appRoot, field);
       const drawn = viewRow.parentElement && viewRow.parentElement._sapDrawnEl;
-      if (!drawn || !drawn.isConnected) return null;
+      if (!drawn || drawn.getRootNode() !== appRoot.getRootNode()) return null;
       viewRow = nearestViewRow(drawn);
       cur = nearestScopeEl(drawn) || appRoot;
       continue;
     }
+    if (fromOn(cur, field)) return { el: cur, from: cur._sapFrom[field] };
     if (cur._sapDetailRow && cur.hasAttribute("detail")) {
       const shown = holderOf(cur._sapDetailRow, appRoot, field);
       if (shown) return shown;
@@ -84,11 +86,14 @@ export function holderOf(fromEl, appRoot, field) {
   return null;
 }
 
+// The running source of a from: field on el, while the attribute is still there.
+const fromOn = (el, field) => !!(el._sapFrom && el._sapFrom[field] && el.hasAttribute("from:" + field));
+
 // A scope inside an each= row, up to and including the row's own root, that holds
 // field in a bound control or a state= declaration.
 function rowScopeHolding(el, viewRow, field) {
   for (let cur = el; cur && cur !== viewRow.parentElement; cur = cur.parentElement) {
-    if ((cur.hasAttribute("scope") || isUseHost(cur)) && (declOn(cur, field) || (!projects(cur) && ownedBind(cur, field)))) return cur;
+    if ((cur.hasAttribute("scope") || isUseHost(cur)) && (fromOn(cur, field) || declOn(cur, field) || (!projects(cur) && ownedBind(cur, field)))) return cur;
   }
   return null;
 }
@@ -166,6 +171,8 @@ export function createAccessor(runtime) {
   }
 
   function readField(ctxEl, appRec, field) {
+    // A control bound to a from: field shows the source; the source holds the value.
+    if (fromOn(ctxEl, field)) return ctxEl._sapFrom[field].value;
     const control = projects(ctxEl) ? null : ownedBind(ctxEl, field);
     if (control) return carrierFor(control).read();
     const listEl = ownedItems(ctxEl, field);
@@ -173,6 +180,7 @@ export function createAccessor(runtime) {
     const sub = ownedScope(ctxEl, field);
     if (sub) return makeProxy(sub, appRec, false);
     const held = holderOf(ctxEl, appRec.root, field);
+    if (held && held.from) return held.from.value;
     if (held && held.control) return carrierFor(held.control).read();
     if (held) {
       if (held.decl.transient) return readTransient(held.el, held.decl);
@@ -195,6 +203,7 @@ export function createAccessor(runtime) {
     let cur = nearestScopeEl(ctxEl) || appRoot;
     while (cur) {
       for (const d of declsOf(cur)) names.add(d.name);
+      for (const a of cur.attributes) if (a.name.startsWith("from:")) names.add(a.name.slice(5));
       if (cur.hasAttribute("sap")) break;
       cur = nearestScopeEl(cur.parentElement);
     }
@@ -207,6 +216,7 @@ export function createAccessor(runtime) {
 
   function writeField(ctxEl, appRec, field, value) {
     const held = holderOf(ctxEl, appRec.root, field);
+    if (held && held.from) return writeSource(held.from, value, appRec, ctxEl, field);
     if (held && held.control) {
       if (!mayWriteRecord(held.control)) return;
       carrierFor(held.control).write(value);

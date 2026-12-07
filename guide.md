@@ -37,8 +37,8 @@ Find the closest match to your app and read from rung 1 up to that row, then ski
 |---|---|---|---|
 | 1 | **To-do list**: add, edit and tick off items in one flat list | `sap`, `items=`, `item`, `template`, `data-id` (`$key`), `scope=`, `state=` (`data-*`, `:num`, `:presence`, `:bool`), `bind`, `contenteditable` (`editmode:contenteditable`), `persist`, `trigger-add=` | [1. The one rule](#1-the-one-rule), [3. Start from the skeleton](#3-start-from-the-skeleton), [4. Design the records](#4-design-the-records), [10. Checklist and traps](#10-checklist-and-traps) |
 | 2 | **Expense tracker**: multi-field add form, row delete, live totals and subtotals | composer `<form>` (`trigger-add=`, `default=`), `trigger-remove`, `confirm=`, `calc:`, `sum()`, `count()`, paints (`text=`, `text:usd2`, `show=`, `class:`) | [6. Put each kind of state in its place](#6-put-each-kind-of-state-in-its-place) ([Derived state](#derived-state)), [9.1 Expense tracker](#9-1-expense-tracker) |
-| 3 | **Searchable directory**: filter and sort per tab without changing saved records | `transient` (in `state=` and on controls), `each=` with `<template>`, `key=`, `set:`, `<style clay="freeze" text="...">` | [5. Build views over the records](#5-build-views-over-the-records), [Per-tab state](#per-tab-state) |
-| 4 | **Notes app**: select a record and edit it in a side panel, `<dialog>` or routed modal | `detail=` inside `clay="freeze"`, `Sap(el).$add()`, or `route=` with `clay-router.js`, `clay.route.set()` and `[route-active]` | [7. Edit one record in detail](#7-edit-one-record-in-detail) ([The record is the modal](#the-record-is-the-modal), [A detail= editor](#a-detail-editor)), [9.3 Notes](#9-3-notes) |
+| 3 | **Searchable directory**: filter and sort per tab without changing saved records | `transient` (in `state=` and on controls), `each=` with `<template>`, `key=`, `set:`, `<style text="...">` | [5. Build views over the records](#5-build-views-over-the-records), [Per-tab state](#per-tab-state) |
+| 4 | **Notes app**: select a record and edit it in a side panel, `<dialog>` or routed modal | `detail=`, `Sap(el).$add()`, or `route=` with `clay-router.js`, `clay.route.set()` and `[route-active]` | [7. Edit one record in detail](#7-edit-one-record-in-detail) ([The record is the modal](#the-record-is-the-modal), [A detail= editor](#a-detail-editor)), [9.3 Notes](#9-3-notes) |
 | 5 | **Kanban board**: draggable card lists with a nested checklist edited in a `<dialog>` | nested `items=` lists, shared `<template items="...">` blueprints, dotted list paths in `detail=`, `each=` and `trigger-add=` inside `detail=`, `sortable=` | [Nested lists and shared blueprints](#nested-lists-and-shared-blueprints), [9.2 Kanban board](#9-2-kanban-board) |
 | 6 | **Published team tracker**: saved and live-synced on ClayJS, with undo on typed inputs and a visitor view | `autosave`, live `sync`, `clay.undo` control re-sync (`syncControls` and `Sap.refresh()`), `clay="editor-ui"` on runtime controls, `show-when:editmode="true"` | [8. Work with ClayJS](#8-work-with-clayjs) |
 
@@ -261,19 +261,19 @@ A finished view shows the records in a different order or subset, and leaves the
 `each=` takes an expression that returns an array. SapJS clones the `<template>` once per array element and places the rows after it, in array order. Inside a row, `item` is the array element. A bare `scope` on the `<template>` root element gives every drawn row its own `state=` fields on the row element; declare them `:transient` to keep them out of the file. Those fields follow the row through a reorder and end when the row leaves the list, while a `bind` in the row still edits the record.
 
 - Rows are matched by `key=`, which defaults to `item.$key`. A reorder moves the existing rows instead of rebuilding them, so focus and scroll inside a row survive.
-- View rows carry `clay="editor-ui"`. ClayJS never saves or syncs them, and each tab draws its own. They never count as mount writes.
+- Rows are saved in the file with `data-key` and `sap-drawn` (a template fingerprint), so the list shows before scripts run. A fresh open takes them back by key with no mount writes, redrawing when the template changed. ClayJS leaves rows out of comparisons, undo and merges.
 - A row that stands for a record edits that record. In the example, `bind="done"` reads the card's `data-done` and writes it back. A field the record owns reads from and writes to the record. Any other field reads and writes the scope that holds the `each=` element, such as `state.q` on the app root. This scoping rule applies to `bind` and `set:` alike. `set:` sets a field on click: `set:open="item.$key"` sets the `open` field to the row's key. A `bind` that matches neither is error `E43`.
 - `trigger-remove` in a row removes the record. `Sap(el)` called on an element in a row returns the record's proxy.
 - `calc:` does not run inside view rows. Compute the value on the record, or in the `each=` expression.
 
-Filter in an `each=` view. Do not filter by putting `show=` on saved records. `show=` writes a `hidden` attribute into the record. ClayJS treats that attribute as derived and never syncs it, but a save still writes the saving tab's filter into the file. Never remove a record to filter it either, because totals and counts read every record.
+Filtering in an `each=` view is the usual way for a list the person does not drag. Never remove a record to filter it, because totals and counts read every record. When the records themselves are the visible list, you can put `show=` on each saved record and read a `transient` filter field. Full SapJS paints the copy being saved at rest, with `transient` fields at their defaults, so a save writes the records as a fresh open shows them and never writes one tab's filter into the file.
 
-When the records themselves are the visible list, such as a board the user drags cards on, hide the non-matching records with a stylesheet. Paint the stylesheet into a `<style>` element inside the sap root, marked `clay="freeze"`. `clay="freeze"` marks a ClayJS region that saves its contents as they were at load, and never saves or syncs later changes. So the hiding rule stays in this tab. This example is for a board whose cards are a top-level `items="cards"` list:
+On a board where the person drags cards, you can also hide records that do not match with a stylesheet. Paint the stylesheet into a plain `<style text="...">` element inside the `sap` root, with no `clay="freeze"` wrapper. On a save, the `transient` search field is at its default, so the saved `<style>` is empty while the open tab keeps its hiding rule. This example is for a board whose cards are a top-level `items="cards"` list:
 
 ```html
 <main sap state="q:transient">
   <input type="search" bind="q" transient>
-  <style clay="freeze" text="hideRule(state.cards, state.q)"></style>
+  <style text="hideRule(state.cards, state.q)"></style>
   <ul items="cards">…</ul>
 </main>
 <script>
@@ -315,6 +315,44 @@ The `=board` in `tab:transient=board` is the field's starting value. `transient`
 
 A per-tab value that should survive a reload, or be shared as a link, goes in the URL hash instead. The ClayJS router keeps it there (section 7).
 
+### Values from a source
+
+Values from the address bar, device storage, the clock or a server belong in a source. Put `from:FIELD="SOURCE"` on a scope (the app root, `scope`, a saved row, a `use` host, or an `each=` row whose `<template>` root has `scope`). That field is never saved in the file. Calcs, `each=` lists, rows, widgets and paints read the same value in one pass.
+
+`url(key, default)` reads and writes `?key=`, `#key=` or `#`. Writes replace the address unless `{ history: "push" }` is third, and the default removes the key. `storage(key, default)` uses `localStorage`, or `sessionStorage` with `{ session: true }`. Non string defaults use JSON, other tabs' changes arrive, and blocked storage lasts for this tab. `now(ms)` ticks in milliseconds (default `1000`). `json(url, initial, options)` gives `{ data, waiting, error }` (`debounce`, `method`, `headers`, `body`), with no request on `null` or `""`. `task(input, fn, initial, options)` calls `fn(input, signal)` when `input` is not `null`, `undefined`, `false` or `""`.
+
+Changing arguments stops the old source, aborts its request, drops late answers, and sets `waiting` to `true`. A source runs while its element is on the page and shown (not `hidden` and not in a closed `<dialog>`), stopping when hidden and starting again when shown. `set:`, `transient` `bind` and `Sap(el).FIELD = value` write `url` and `storage`. Writing `now`, `json` or `task` reports `E71`. Custom sources on `Sap.sources.NAME` or `Sap.config({ sources })` return `{ initial, rest, start(push), set }`, where `start` returns a stop function and optional `set` allows writes. Optional `rest` is the value a save writes for the field; without `rest`, a save writes `initial`.
+
+```html
+<main sap state="q:transient" from:tab="url('tab', 'all')"
+      from:people="json(state.q ? '/api/people?q=' + encodeURIComponent(state.q) : null, [], { debounce: 200 })">
+  <input type="search" bind="q" transient>
+  <p show="state.people.waiting" hidden>Searching</p>
+  <p show="state.people.error" hidden text="state.people.error"></p>
+  <ul each="state.people.data" key="item.id">
+    <template><li text="item.name"></li></template>
+  </ul>
+  <canvas mount:chart="state.people.data.map((p) => p.score)"></canvas>
+</main>
+
+<script>
+  Sap.mounts.chart = (el, scores) => {
+    const chart = makeChart(el, scores);
+    return { update: (next) => chart.setData(next), destroy: () => chart.remove() };
+  };
+</script>
+```
+
+For a chart, map or editor, `mount:NAME="INPUT"` runs `Sap.mounts.NAME(el, input)` once `el` is on the page and shown (`undefined` with no value). Value changes call `handle.update(input)`, or call a returned function and run the handler again. Hiding or removing `el` calls `handle.destroy()` or that function. ClayJS treats what the handler draws inside `el` like a paint, leaving it out of comparisons, undo and merges.
+
+### Saving at rest
+
+When ClayJS saves, full SapJS (`sap.js`, not the core ClayJS loads by itself) paints the copy being saved as a fresh open would show it, leaving the open tab unchanged. On that copy, `transient` fields read their defaults, unsaved controls match their attributes (empty when none), `from:` fields read their rest values (`url()` and `storage()` defaults; other built in sources' first values), closed `detail=` panels paint with an empty record, and `detail` dialogs close. A tab already at rest skips this pass.
+
+Searches, filters, sorts, open accordions, open records, and `show=` on saved records reading a `transient` field never reach the file (`each=` stays usual for lists people do not drag). Do not add `clay="freeze"` for these, `<dialog detail>` or `detail=` panels.
+
+`effect=` and `mount:` do not run on the copy: what they drew saves as the tab shows it, and ClayJS treats it like any paint. Put today's date, the locale or the address in a source (`now()`, `url()`) and a `text=` paint (for `now()`, the save time). Without ClayJS, call `Sap.atRest(copy)` on an element or `document` clone (painted in place and returned), never on the live page.
+
 ### Derived state
 
 Compute derived values with `calc:` or an inline expression, and show them with paints (section 1):
@@ -332,7 +370,7 @@ Where a paint goes depends on whether every tab computes the same value:
 
 - A paint computed only from the records, such as a total or a count, is ordinary saved content. Under ClayJS a merge leaves painted values out and SapJS repaints them from the merged records, so two tabs that changed different records end with the right total and no conflict.
 - Agents and data API rules read and write records, never painted values. A painted value on disk can lag its record until a tab repaints and saves it.
-- A paint that differs per tab goes inside a `clay="freeze"` element (section 5). That covers anything computed from today's date, the browser's locale or the search box. Each tab fills its own copy. Section 7 explains why the wrapper is `clay="freeze"` and not `clay="editor-ui"`.
+- A paint that differs per tab needs no `clay="freeze"` wrapper. Full SapJS saves `transient` and `from:` paints at rest, including `show=` filters on saved records. Put today's date, the locale or the address in a source (`now()`, `url()`) and a `text=` paint. `effect=` and `mount:` handlers do not run on the saved copy, so what they drew saves as the saving tab shows it.
 
 ## 7. Edit one record in detail
 
@@ -377,12 +415,10 @@ Nothing is copied, so there is nothing to write back. A peer's edit to the open 
 ```html
 <main sap state="open:transient">
   …
-  <div clay="freeze">
-    <dialog detail="lists.cards by state.open">
-      <input bind="title">
-      <form method="dialog"><button>Close</button></form>
-    </dialog>
-  </div>
+  <dialog detail="lists.cards by state.open">
+    <input bind="title">
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
 </main>
 ```
 
@@ -392,8 +428,7 @@ Nothing is copied, so there is nothing to write back. A peer's edit to the open 
 - On a `<dialog>`, SapJS calls `showModal()` when a record matches the key and `close()` when none does.
 - When the key is a plain `state.NAME`, as in `detail="lists.cards by state.open"`, closing the dialog by Esc or a `method="dialog"` button clears it. The next click on the same card opens it again.
 - With any other key expression, Esc or a close button closes the dialog and leaves the key alone. The dialog stays closed until the key changes.
-- Wrap every `detail=` panel in `clay="freeze"`, a `<div>` or `<article>` panel as well as a dialog. The panel's controls are painted with the open record's values. Outside a freeze wrapper, those values save as a second copy of the record. On a dialog, `showModal()` also writes an `open` attribute, and the wrapper keeps it out of the saved file. A dialog without a wrapper gets the warning `W31`.
-- Use `clay="freeze"` for the wrapper, not `clay="editor-ui"`. `clay="freeze"` keeps the element in the file but saves it as it was at load, so painted values never reach the save. `clay="editor-ui"` removes the element from the saved file entirely, so the dialog would be gone after a reload.
+- A `detail=` panel or `<dialog detail>` needs no `clay="freeze"` wrapper. On a save, full SapJS writes the dialog closed and paints the closed panel with an empty record on the copy being saved, while leaving the open tab unchanged. Neither `open` nor a second copy of the record's values reaches the file.
 - Declare the key `transient`. A saved key reopens the dialog for every visitor, and live sync opens it in every peer's tab.
 - An `each=` inside the editor shows the record's nested list, and its rows edit those nested records. A `<form trigger-add>` inside the editor adds to the open record's list.
 - On a `<div>` or `<article>`, `detail=` toggles `hidden` instead. Use that for a side panel.
@@ -414,7 +449,7 @@ What happens by itself:
 - SapJS uses the ClayJS mutation hub, the single watcher ClayJS keeps for page changes. So its own paints never start an autosave and never enter the undo history.
 - A live sync merge, an undo and a redo each run a full pass. After a merge the pass runs before ClayJS records any baseline.
 - ClayJS treats what a paint writes as derived, so comparisons, the dirty check, undo and merges leave it out ([ClayJS guide 7.11](https://clayjs.com/guide.md)).
-- ClayJS loads the SapJS core by itself on any page with a `[sap]` root: records and paints, without `calc:`, `each`, `detail`, `use`, `effect`, `invalid`, the actions and `Sap(el)`. Those halt with `E50`, which names full SapJS. Add the `sap.js` tag for them; the markup stays the same, and full SapJS takes the page over from the core.
+- ClayJS loads the SapJS core by itself on any page with a `[sap]` root: records and paints, without `calc:`, `each`, `detail`, `use`, `from:`, `mount:`, `effect`, `invalid`, the actions and `Sap(el)`. Those halt with `E50`, which names full SapJS. Add the `sap.js` tag for them; the markup stays the same, and full SapJS takes the page over from the core.
 - ClayJS mounts SapJS in a boot phase, after `clay="freeze"` regions record their markup and visitor drafts restore, and the boot baseline settles on the painted page.
 - A route change from the ClayJS router fires `clay:route`, and SapJS runs a pass on it.
 - `confirm=` uses `clay.confirm` when the `clay-ui.js` satellite is loaded. A satellite is an optional ClayJS script loaded beside `clay.js`.
@@ -442,8 +477,8 @@ What you do:
    ```
 
    The undo listeners need the ClayJS `undo` plugin (`?plugins=...,undo`), which the skeleton loads.
-3. Put per-tab paints and every `detail=` panel in `clay="freeze"` (sections 5, 6 and 7).
-4. Mark controls a script adds at runtime, such as toolbars and menus, `clay="editor-ui"` ([ClayJS guide 8.2](https://clayjs.com/guide.md)). View rows already are.
+3. Load full SapJS (`sap.js`), not only the core build that ClayJS loads by itself, so saves paint the copy at rest with no `clay="freeze"` wrappers (sections 5, 6 and 7).
+4. Mark controls a script adds at runtime, such as toolbars and menus, `clay="editor-ui"` ([ClayJS guide 8.2](https://clayjs.com/guide.md)).
 5. Show controls only in edit mode with `show-when:editmode="true"`. ClayJS sets `editmode` on `<html>` at load and removes it from every save. Nothing in the saved file hides these controls, so a viewer sees them until the scripts load. Add this rule to the stylesheet to keep them hidden before any script runs:
 
    ```css
@@ -547,16 +582,14 @@ The lists and cards inside `<section items="lists">` are the records. The two `<
     <li item data-id="" state="data-label data-done:presence"></li>
   </template>
 
-  <div clay="freeze">
-    <dialog detail="lists.cards by state.open">
-      <input class="title" bind="title">
-      <ul each="item.checks">
-        <template><li><input type="checkbox" bind="done"> <input class="label" bind="label"></li></template>
-      </ul>
-      <form trigger-add="checks"><input class="new-check" bind="label" placeholder="Add an item"></form>
-      <form method="dialog"><button>Close</button></form>
-    </dialog>
-  </div>
+  <dialog detail="lists.cards by state.open">
+    <input class="title" bind="title">
+    <ul each="item.checks">
+      <template><li><input type="checkbox" bind="done"> <input class="label" bind="label"></li></template>
+    </ul>
+    <form trigger-add="checks"><input class="new-check" bind="label" placeholder="Add an item"></form>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
 </main>
 ```
 
@@ -588,20 +621,18 @@ A searchable, sorted list of notes, and an editor for the selected note.
     <template><a set:open="item.$key" class:on="state.open === item.$key" text="item.title"></a></template>
   </nav>
 
-  <div clay="freeze">
-    <article id="editor" detail="notes by state.open" hidden>
-      <input bind="title">
-      <textarea bind="body"></textarea>
-      <button trigger-remove confirm="Delete this note?">Delete</button>
-    </article>
-  </div>
+  <article id="editor" detail="notes by state.open" hidden>
+    <input bind="title">
+    <textarea bind="body"></textarea>
+    <button trigger-remove confirm="Delete this note?">Delete</button>
+  </article>
 </main>
 ```
 
 - The notes are saved records in a `hidden` section. The visible list is an `each=` view that filters and sorts in its expression, so typing in the search box never writes to a note.
 - The editor is a `detail=` panel. Its list path is `notes`, because a top-level list's path is just its name. `lists.cards` in section 9.2 is how a path reaches a nested list.
 - Typing in the editor writes through to the selected note, and its `trigger-remove` deletes that note.
-- The editor sits inside `clay="freeze"`, so the open note's values painted into its controls never save.
+- The editor needs no wrapper: the open note's values painted into the editor's controls never save, because a save paints the closed editor with an empty record.
 - "New note" calls `Sap(this)` from a handler. The button sits outside any record, so `Sap(this)` resolves to the app root. `$add('notes')` clones the template and returns the new note's proxy, and setting `open` to its `$key` opens it in the editor.
 
 ## 10. Checklist and traps
@@ -617,8 +648,8 @@ Before calling an app done, check each item. The console's "mount writes N" and 
 - [ ] `Sap.status().apps[0].mountWrites` is `0` in edit mode on the saved file, because the computed values are painted into it. In view mode, a root with `show-when` controls is the one exception (section 8, step 5).
 - [ ] Every record has a `data-id`, and every template row has `data-id=""`.
 - [ ] The search text, the open record and the active tab are `transient` or in the URL hash.
-- [ ] No saved record carries `show=`. Views filter in `each=`.
-- [ ] Every `detail=` panel, dialog or not, sits inside `clay="freeze"` and uses a `transient` key.
+- [ ] Filters use `each=`, or `show=` on saved records reading a `transient` field.
+- [ ] Every `detail=` panel, dialog or not, uses a `transient` key.
 - [ ] Bound `<input>`, `<textarea>` and `<select>` controls in records carry `persist` (ClayJS apps).
 - [ ] The app still works after an undo and after a peer's edit.
 
@@ -635,12 +666,13 @@ Traps, keyed by what you see:
 | `E60` on a `use=` host | no `<template name>` has that name, so the host keeps what it holds | match the name to a `<template name>` inside the app or outside every app |
 | `E65` on a `use=` host | the host holds content of its own, which the template would draw over | empty the host, and pass values as attributes on the host |
 | typing in a view row changes nothing in the file | the row's field resolves to per-tab state | declare the field on the record to save it |
-| filtered-out records are saved with `hidden` | `show=` on saved records writes `hidden` | filter in an `each=` view, or paint a hiding rule into a frozen `<style>` (section 5) |
+| a filter, search, open dialog or `detail=` panel's painted values are saved in the file | the filter or key is not `transient`, the page runs only the SapJS core, or the host saves without ClayJS and without `Sap.atRest` | declare the filter or key `transient`, add the `sap.js` tag, or call `Sap.atRest(copy)` on the page copy (sections 6 and 8) |
+| a `<dialog detail>` or `detail=` panel is missing after a save | it was inside `clay="editor-ui"`, which removes the element from saves | remove `clay="editor-ui"`; `detail=` panels and dialogs need no wrapper (section 7) |
 | the editor dialog opens for every visitor | the key is saved | declare it `transient` |
-| the saved file holds the open record's values a second time, in the editor's controls | the `detail=` panel is outside `clay="freeze"` | wrap it in `clay="freeze"` |
-| the dialog is missing after a save | it was inside `clay="editor-ui"` | wrap it in `clay="freeze"` |
-| `W31` on a dialog | the `<dialog detail>` has no `clay="freeze"` ancestor | wrap it in `clay="freeze"` |
 | a computed value read right after a write is stale | `calc:` values and paints update in the next pass, which runs after your code returns | call `Sap.refresh()` before reading |
 | a total keeps an old number after an undo or a redo | the attribute was restored, not the control's on-screen value | add `syncControls` (section 8, step 2) |
 | `W30` and a nonzero mount writes count for viewers, in a root with `show-when` controls | in view mode SapJS sets `hidden` on them, unless `clay-options` has already started | nothing; a viewer cannot save, and in edit mode nothing is written |
 | every expression fails under a strict CSP | expressions compile with `new Function` | allow `unsafe-eval`, or build the app without SapJS |
+| `E71` on `set:`, `bind` or `Sap(el)` | the field comes from a source that cannot be written (`now`, `json`, `task`, or a source with no `set`) | write `url`, `storage` or a source with `set(value)`, or write the field the source reads |
+| `E73` on a `mount:` element | no handler on `Sap.mounts` has that name, so the element is left as it is | assign `Sap.mounts.NAME` and match the name in `mount:NAME` |
+| a clock or a request keeps running while its panel is closed | the panel is not hidden, for example it is moved off screen with CSS | hide it with `show=` or `hidden` |

@@ -135,3 +135,10 @@ test("the core halts on use with E50 and leaves the saved drawn copy alone", () 
   expect(app.diag.errors.map((e) => e.code)).toContain("E50");
   expect(document.querySelector("[sap-drawn]").textContent).toBe("saved");
 });
+
+test("the core halts on from: and mount: with E50", () => {
+  // Fails if the core does not know them: a from: field would read as missing with no word why.
+  document.body.innerHTML = `<main sap from:t="now(1000)"><i mount:chart></i></main>`;
+  const app = Sap.mount(document.querySelector("[sap]"));
+  expect(app.diag.errors.map((e) => [e.code, e.attr])).toEqual(expect.arrayContaining([["E50", "from:t"], ["E50", "mount:chart"]]));
+});

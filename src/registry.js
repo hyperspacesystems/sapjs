@@ -47,6 +47,11 @@ export function ownerOf(name) {
   return (boundaries.get(name) || directives.get(name) || {}).plugin;
 }
 
+// A directive the full engine parses itself, such as from: and mount:.
+export function engineDirective(name, key, parse) {
+  directives.set(name, { name, plugin: "sap", key, impure: true, parse });
+}
+
 export function directiveFor(name) {
   return directives.get(name);
 }

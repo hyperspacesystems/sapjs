@@ -9,7 +9,9 @@ import { effectFeature } from "./effect.js";
 import { validationFeature } from "./validation.js";
 import { projectionFeature } from "./projection.js";
 import { useFeature } from "./use.js";
+import { sourcesFeature } from "./sources.js";
+import { restFeature } from "./rest.js";
 
 export function registerFullFeatures() {
-  for (const f of [detailFeature, calcFeature, useFeature, eachFeature, effectFeature, validationFeature, projectionFeature]) registerFeature(f);
+  for (const f of [detailFeature, calcFeature, useFeature, eachFeature, effectFeature, validationFeature, projectionFeature, sourcesFeature, restFeature]) registerFeature(f);
 }

@@ -80,6 +80,22 @@ describe("nested scopes: a widget with its own state inside every saved row", ()
     expect(Sap.report().errors).toEqual([]);
   });
 
+  test("sources: the name comes from device storage and is written back; the clock runs only while shown", async () => {
+    localStorage.setItem("sapjs-demo-who", "Ada");
+    const { root } = mountDemo("sources");
+    const input = root.querySelector("input");
+    expect(input.value).toBe("Ada");
+    input.value = "Bo";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await flush();
+    expect(localStorage.getItem("sapjs-demo-who")).toBe("Bo");
+    expect(root.querySelector("span").textContent).toBe("Hello, Bo");
+    expect(root.querySelector("output").textContent).not.toBe("");
+    expect(root.outerHTML).not.toMatch(/\swho=|\stime=/);
+    expect(Sap.report().errors).toEqual([]);
+    localStorage.clear();
+  });
+
   test("named-templates: each stepper keeps its own value on its host, and the total reads both", async () => {
     const { root } = mountDemo("named-templates");
     const hosts = root.querySelectorAll("[use]");

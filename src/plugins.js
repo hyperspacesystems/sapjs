@@ -137,7 +137,12 @@ export function createPlugins(runtime, Sap, scheduler) {
 
     // The pass runs a plugin's hooks as one more feature.
     const feature = { ...made, name, order: def.order, boundary: {} };
-    for (const n in def.boundaries) feature.boundary[n] = made.boundaries[n];
+    for (const h of ["begin", "collect", "afterIntake", "compute", "reconcile", "afterPaint"]) {
+      if (typeof made[h] === "function") feature[h] = (pass, ...args) => (pass.trigger === "rest" ? undefined : made[h](pass, ...args));
+    }
+    // The copy a save paints keeps a plugin boundary as the tab shows it: a plugin may
+    // keep state per element, and a copy is made on every save and comparison.
+    for (const n in def.boundaries) feature.boundary[n] = (pass, ...args) => (pass.trigger === "rest" ? undefined : made.boundaries[n](pass, ...args));
     for (const h of def.helpers || []) helpers[h] = made.helpers[h];
     for (const k in made.formats) if (!(k in formats)) formats[k] = made.formats[k];
     registerFeature(feature);
@@ -241,6 +246,7 @@ export function createPlugins(runtime, Sap, scheduler) {
 
   // After every pass: start loading what the app asked for, and report what failed.
   setPassHost((app, pass) => {
+    if (pass.trigger === "rest") return;
     for (const name of new Set([...pass.wanted.keys(), ...pass.waiting, ...listed(app.root)])) {
       if (installed.has(name)) continue;
       const error = failed.get(name);

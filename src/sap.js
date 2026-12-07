@@ -24,6 +24,8 @@ import { addLintCheck } from "./lint.js";
 import { teachForAttr } from "./teach.js";
 import { addFullDebug } from "./debug-full.js";
 import { registerFullFeatures } from "./features/index.js";
+import { sources, mounts, connectSources, stopAll, stopDetached } from "./features/sources.js";
+import { paintAtRest, forgetRest } from "./at-rest.js";
 
 registerFullFeatures();
 
@@ -51,6 +53,32 @@ const { Sap, mountAll, mount, runtime } = createSap({
     actions.install(doc);
   },
 });
+
+// from: sources and mount: handlers register here, or through Sap.config.
+Sap.sources = sources;
+Sap.mounts = mounts;
+connectSources((app, why) => runtime.schedule(app, why));
+const prune = runtime.pruneDisconnected;
+runtime.pruneDisconnected = () => {
+  prune();
+  stopDetached();
+};
+const baseConfig = Sap.config;
+Sap.config = (options = {}) => {
+  if (options.sources) Object.assign(sources, options.sources);
+  if (options.mounts) Object.assign(mounts, options.mounts);
+  return baseConfig(options);
+};
+// Paints a copy of the page as a fresh open would, for a host that saves without ClayJS.
+Sap.atRest = paintAtRest;
+for (const name of ["_reset", "unmount"]) {
+  const base = Sap[name];
+  Sap[name] = () => {
+    stopAll();
+    forgetRest();
+    return base();
+  };
+}
 
 const prior = typeof window !== "undefined" ? window.Sap : null;
 if (prior && prior !== Sap && prior.core && typeof prior.unmount === "function") prior.unmount();

@@ -1,7 +1,7 @@
 // A bind inside an each= row or a detail panel is a projection: the pass paints the
 // control from the record it shows, and the input layer writes edits back to it.
 
-import { ownsField, recordElOf, isComposer, readDeclared, readTransient } from "../dom.js";
+import { ownsField, recordElOf, isComposer, readDeclared, readTransient, transientBind } from "../dom.js";
 import { readControl, writeControl, kindOf } from "../carrier.js";
 import { holderOf } from "../scope.js";
 
@@ -26,7 +26,7 @@ function applyProjection(el, v) {
 // The drawn copy is saved as it stands, so a control there keeps its saved attribute
 // in step with what it shows; the file then opens showing the same thing.
 function keepSaved(el) {
-  if (el.hasAttribute("transient") || el.tagName !== "INPUT") return 0;
+  if (el.tagName !== "INPUT" || transientBind(el)) return 0;
   if (el.type === "radio" || el.type === "checkbox") {
     if (el.hasAttribute("checked") === el.checked) return 0;
     el.toggleAttribute("checked", el.checked);
@@ -35,6 +35,29 @@ function keepSaved(el) {
   if (el.getAttribute("value") === el.value) return 0;
   el.setAttribute("value", el.value);
   return 1;
+}
+
+// A control that shows a from: field is never saved: the source holds the value, which
+// may be private (a key kept in device storage).
+function unsaved(el) {
+  let n = 0;
+  const drop = (c, a) => {
+    if (c.hasAttribute(a)) {
+      c.removeAttribute(a);
+      n++;
+    }
+  };
+  if (el.type === "checkbox" || el.type === "radio") drop(el, "checked");
+  else if (el.tagName === "INPUT") drop(el, "value");
+  else if (el.tagName === "TEXTAREA") {
+    drop(el, "data-value");
+    if (el.firstChild) {
+      el.textContent = "";
+      n++;
+    }
+  }
+  for (const o of el.querySelectorAll("option")) drop(o, "selected");
+  return n;
 }
 
 export const projectionFeature = {
@@ -50,11 +73,12 @@ export const projectionFeature = {
       return;
     }
     if (!(plan.bind != null && ((ctx.view && !ctx.owner) || ctx.projection) && !isComposer(el))) return false;
+    if (ctx.ownerEl && ctx.ownerEl._sapFrom && ctx.ownerEl._sapFrom[plan.bind]) return false;
     const field = plan.bind;
     const paints = pass.paints;
     if (!ctx.view) {
       paints.push({ def: { kind: "projection", field, from: null }, el, ctx });
-    } else if (ownsField(recordElOf(ctx.item), field)) {
+    } else if (ownsField(recordElOf(ctx.item, el), field)) {
       el._sapViewBind = "item";
       paints.push({ def: { kind: "projection", field, from: "item" }, el, ctx });
     } else if (field in ctx.state || field in ctx.root) {
@@ -74,6 +98,7 @@ export const projectionFeature = {
       const def = p.def;
       if (def.from === "host") {
         const held = holderOf(p.ctx.ownerEl, app.root, def.field);
+        if (held && held.from) return applyProjection(p.el, held.from.value) + unsaved(p.el);
         if (!held) {
           p.el._sapViewBind = null;
           app.diag.error("E43", p.el, {

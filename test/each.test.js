@@ -20,11 +20,12 @@ const rowFor = (root, key) => root.querySelector(`#list > [data-key="${key}"]`);
 const codes = () => Sap.report().errors.map((e) => e.code);
 
 describe("each", () => {
-  test("renders one editor-ui row per item in the expression's order", () => {
+  test("renders one row per item in the expression's order, marked as drawn from its template", () => {
     const root = mount(LIST);
     expect(titles(root)).toEqual(["Beta", "Gamma", "Alpha"]);
     const first = rows(root)[0];
-    expect(first.getAttribute("clay")).toBe("editor-ui");
+    expect(first.hasAttribute("clay")).toBe(false);
+    expect(first.getAttribute("sap-drawn")).toMatch(/^\w+$/);
     expect(first.getAttribute("data-key")).toBe("b2");
     expect(first.hasAttribute("id") || first.hasAttribute("data-id")).toBe(false);
     expect(root.querySelector("#list > template")).not.toBeNull();

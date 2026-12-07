@@ -100,13 +100,20 @@ describe("dialog lifecycle", () => {
   });
 });
 
-describe("W31", () => {
-  test("only a freeze ancestor silences it", () => {
-    mount(`<main sap state="sel">${CARDS}<div clay="editor-ui"><dialog detail="cards by state.sel"></dialog></div></main>`);
-    expect(warns()).toContain("W31");
-    mount(`<main sap state="sel">${CARDS}<dialog clay="freeze" detail="cards by state.sel"></dialog></main>`);
-    expect(warns()).toContain("W31");
-    mount(`<main sap state="sel">${CARDS}<div clay="freeze"><dialog detail="cards by state.sel"></dialog></div></main>`);
+describe("a detail dialog in a saved file", () => {
+  test("needs no freeze wrapper: no W31, and the copy a save paints holds it closed and empty", async () => {
+    // Fails if lint still asks for clay="freeze", or if the save keeps the open dialog and its record.
+    const root = mount(`<main sap state="sel:transient">${CARDS}<dialog detail="cards by state.sel"><input bind="title"><b text="item.title"></b></dialog></main>`);
     expect(warns()).not.toContain("W31");
+    Sap(root).sel = "a";
+    await flush();
+    expect(root.querySelector("dialog").open).toBe(true);
+    const copy = Sap.atRest(root.cloneNode(true));
+    const dlg = copy.querySelector("dialog");
+    expect(dlg.hasAttribute("open")).toBe(false);
+    expect(dlg.querySelector("b").textContent).toBe("");
+    expect(dlg.querySelector("input").getAttribute("value") || "").toBe("");
+    expect(root.querySelector("dialog").open).toBe(true);
+    expect(root.querySelector("dialog b").textContent).toBe("A");
   });
 });

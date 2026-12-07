@@ -11,7 +11,7 @@ import { setBeacon } from "./errors.js";
 
 export const FULL_SAPJS = "https://clayjs.com/v1/sap.js";
 
-const NEEDS_FULL_PREFIX = /^(calc|set|move|sort):/;
+const NEEDS_FULL_PREFIX = /^(calc|set|move|sort|from|mount):/;
 const NEEDS_FULL_BARE = new Set([
   "each", "use", "detail", "effect", "invalid", "confirm", "trigger-add", "trigger-remove", "trigger-reset",
 ]);
@@ -20,9 +20,10 @@ export function needsFullSapjs(name) {
   return NEEDS_FULL_PREFIX.test(name) || NEEDS_FULL_BARE.has(name);
 }
 
-addLintCheck((el, halt) => {
+addLintCheck((el, halt, claimed) => {
   for (const a of el.attributes) {
     if (!needsFullSapjs(a.name)) continue;
+    claimed(a.name);
     halt("E50", el, {
       attr: a.name, expr: a.value,
       problem: `${a.name} is full sapjs; the sapjs core only paints declared state`,

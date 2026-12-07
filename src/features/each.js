@@ -1,6 +1,7 @@
 // each="expr": a keyed view of any array. Rows are reused, moved and removed, never
-// rebuilt, so focus and scroll inside them survive. Rows are editor-ui: generated
-// output the file never holds.
+// rebuilt, so focus and scroll inside them survive. Rows are saved with the file, each
+// marked sap-drawn="<fingerprint of its template>": a fresh open takes the saved rows
+// back by data-key and draws again only a row whose template has changed since.
 
 import { planOf, drainPlans } from "../plan.js";
 import { compile, run, runWith } from "../compile.js";
@@ -83,6 +84,24 @@ function reconcileEach(pass, el, ctx) {
   }
 
   let changes = 0;
+  const fp = fingerprint(pass, source);
+  // A fresh open takes back the rows saved in the file, by key.
+  if (!el._sapEach) {
+    const saved = new Map();
+    for (let c = el.firstElementChild, nx; c; c = nx) {
+      nx = c.nextElementSibling;
+      if (!c.hasAttribute("sap-drawn")) continue;
+      const k = c.getAttribute("data-key");
+      if (k == null || saved.has(k)) {
+        c.remove();
+        changes++;
+        continue;
+      }
+      c._sapEachRow = true;
+      saved.set(k, c);
+    }
+    if (saved.size) el._sapEach = saved;
+  }
   // Rows drawn from a named template that has changed since are drawn again.
   if (named) {
     const sig = fingerprint(pass, source) + " " + (rowState || "");
@@ -97,10 +116,11 @@ function reconcileEach(pass, el, ctx) {
   let after = named ? null : tmpl;
   keys.forEach((k, i) => {
     let rowEl = prev.get(k);
+    // A row drawn from another version of its template, or emptied since, is drawn again.
+    if (rowEl && (rowEl.getAttribute("sap-drawn") !== fp || (blueprint.firstElementChild && !rowEl.firstElementChild))) rowEl = null;
     if (!rowEl || rowEl.parentElement !== el) {
       rowEl = el.ownerDocument.importNode(blueprint, true);
-      const clay = (rowEl.getAttribute("clay") || "").split(/\s+/).filter(Boolean);
-      if (!clay.includes("editor-ui")) rowEl.setAttribute("clay", [...clay, "editor-ui"].join(" "));
+      rowEl.setAttribute("sap-drawn", fp);
       rowEl._sapEachRow = true;
       if (rowState) {
         const own = rowEl.getAttribute("state");

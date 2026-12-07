@@ -41,9 +41,26 @@ function useHost(el) {
     !["each", "item", "items", "detail", "sap"].some((a) => el.hasAttribute(a));
 }
 
+// A copy drawn from a template: inside a use host, or a row of each.
 function drawnRoot(el) {
-  return el.hasAttribute("sap-drawn") && !!el.parentElement && useHost(el.parentElement);
+  const p = el.parentElement;
+  return el.hasAttribute("sap-drawn") && !!p && (useHost(p) || (p.hasAttribute("each") && el.localName !== "template"));
 }
+
+// A mount: handler owns what it draws, unless the element is a control or holds what
+// the engine reads (records, binds, scopes): those stay the file's.
+export function handlerOwnsInside(el) {
+  return !/^(input|textarea|select)$/.test(el.localName) && !el.isContentEditable && !el.hasAttribute("contenteditable") &&
+    !el.querySelector("[item],[items],[bind],[contenteditable],[use],[scope],[each],[sap],[detail]");
+}
+
+// A control inside a detail= panel shows the open record: its value is painted, like
+// the panel's hidden and open, so no merge or comparison reads one tab's open record.
+function inDetail(el, host = null) {
+  const p = el.parentElement || host;
+  return !!p && !!p.closest("[detail]");
+}
+const DETAIL_CONTROL = new Set(["value", "checked", "data-value"]);
 
 function recordOwnsFormState(el) {
   return el.hasAttribute("bind") || el.hasAttribute("persist") || !!el.closest("select[bind]");
@@ -158,12 +175,17 @@ export function ownsAttr(el, name, host = null, live = null) {
   }
   if (name === BEACON) return !!appOf(el, host);
   if (name === "sap-drawn") return drawnRoot(el) && !!appOf(el, host);
+  if (name === "data-key" && drawnRoot(el) && el.parentElement.hasAttribute("each")) return !!appOf(el, host);
   if (NEVER.has(name)) return false;
+  if (el.hasAttribute("detail") && (name === "hidden" || name === "open")) return !!appOf(el, host);
+  if (DETAIL_CONTROL.has(name) && el.hasAttribute("bind") && inDetail(el, host)) return !!appOf(el, host);
   if (FORM_STATE.has(name) && recordOwnsFormState(el)) return false;
   if (name === "hidden") return paintsHidden(el) && !!appOf(el, host);
   return el.hasAttribute("attr:" + name) && !declares(el, name) && !!appOf(el, host);
 }
 
+// A row of each also gets node: true: the engine draws the whole element, so a tree with
+// paints left out has no such element at all.
 const blank = () => ({ attrs: [], classes: [], vars: [], text: false });
 
 // Everything a paint writes on `el`: whole attributes, class tokens, --custom
@@ -194,8 +216,15 @@ function enginePaints(el, out) {
       if (target && !NEVER.has(target) && !(FORM_STATE.has(target) && recordOwnsFormState(el)) && !declares(el, target)) add("attrs", target);
     } else if (n.startsWith("class:")) add("classes", n.slice(6));
     else if (n.startsWith("css:")) add("vars", "--" + n.slice(4));
+    // What a mount: handler draws is the handler's, like what a paint writes.
+    else if (n.startsWith("mount:") && handlerOwnsInside(el)) (out || (out = blank())).text = true;
   }
-  if (paintsHidden(el)) add("attrs", "hidden");
+  if (paintsHidden(el) || el.hasAttribute("detail")) add("attrs", "hidden");
+  if (el.hasAttribute("detail") && el.localName === "dialog") add("attrs", "open");
+  if (el.hasAttribute("bind") && inDetail(el)) {
+    for (const a of DETAIL_CONTROL) add("attrs", a);
+    if (el.localName === "textarea") out.text = true;
+  }
   if (el.hasAttribute(BEACON)) add("attrs", BEACON);
   // A named template drawn inside a use host: the engine draws all of it again from the
   // template, so its whole inside is painted.
@@ -206,6 +235,10 @@ function enginePaints(el, out) {
     out = out || blank();
     out.text = true;
     out.attrs.push("sap-drawn");
+    if (el.parentElement.hasAttribute("each")) {
+      out.attrs.push("data-key");
+      out.node = true;
+    }
   }
   return out;
 }
@@ -297,10 +330,17 @@ function visitBoundary(top, rules, live, visit) {
 }
 
 // Removes every painted value from a detached tree, in place: owned attributes,
-// owned class tokens and --properties, and the children of text paints.
+// owned class tokens and --properties, the children of text paints, and the rows of
+// each, which every tab draws from the records.
 // `live` is the same optional question as in ownsAttr.
 export function stripPaints(root, live = null) {
+  // Rows are removed after the walk: removing one during it would end the walk.
+  const rows = [];
   eachPainted(root, (el, p) => {
+    if (p.node) {
+      rows.push(el);
+      return;
+    }
     for (const name of p.attrs) if (el.hasAttribute(name)) el.removeAttribute(name);
     for (const token of p.classes) if (el.classList.contains(token)) el.classList.remove(token);
     if (p.classes.length && !el.getAttribute("class") && el.hasAttribute("class")) el.removeAttribute("class");
@@ -308,4 +348,5 @@ export function stripPaints(root, live = null) {
     if (p.vars.length && el.hasAttribute("style") && !el.getAttribute("style").trim()) el.removeAttribute("style");
     if (p.text && el.firstChild) el.replaceChildren();
   }, live);
+  for (const el of rows) el.remove();
 }

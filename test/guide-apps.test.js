@@ -26,8 +26,10 @@ function mountClean(name) {
   expect(Sap.report().warnings).toEqual([]);
   expect(status.ok).toBe(true);
   expect(status.apps[0].mountWrites).toBe(0);
-  for (const panel of root.querySelectorAll("[detail]")) {
-    expect(panel.parentElement.closest('[clay="freeze"]')).not.toBeNull();
+  // No wrapper: the copy a save paints holds every detail= panel closed.
+  const copy = Sap.atRest(root.cloneNode(true));
+  for (const panel of copy.querySelectorAll("[detail]")) {
+    expect(panel.hasAttribute("open") || !panel.hidden && panel.localName !== "dialog").toBe(false);
   }
   return root;
 }

@@ -587,7 +587,7 @@
         <p class="muted small" show="!state.selected">No contact selected.</p>
         <button type="button" set:selected="''" style="margin-top:8px">Clear selection</button>
 
-        <div clay="freeze"><dialog id="peopleDlg" detail="people by state.editing">
+        <dialog id="peopleDlg" detail="people by state.editing">
           <form method="dialog">
             <h4>Edit contact</h4>
             <div class="muted small" style="margin-bottom:4px">native &lt;dialog&gt; lens — same source row</div>
@@ -597,7 +597,7 @@
               <button value="done">Done</button>
             </div>
           </form>
-        </dialog></div>
+        </dialog>
       </main>
     </script>
   </div>
@@ -958,6 +958,25 @@
         <p>Adults <span use="stepper" scope="adults" data-value="2"></span></p>
         <p>Children <span use="stepper" scope="kids" data-max="4"></span></p>
         <p text="state.adults.value + state.kids.value + ' guests'">2 guests</p>
+      </main>
+    </script>
+  </div>
+  <!-- SOURCES / FROM: -->
+  <div class="demo" data-demo="sources">
+    <div class="demo-head">
+      <h3>Sources with <code>from:</code></h3>
+      <p>Type a name and reload. Show and hide the clock. <code>from:</code> fields come from a source and never save. <code>storage</code> reads and writes <code>localStorage</code>. <code>now</code> runs only while shown.</p>
+    </div>
+    <div class="demo-grid">
+      <div class="live"></div>
+      <pre class="code"></pre>
+    </div>
+    <code class="greenline"></code>
+    <script type="text/html">
+      <main sap state="clock:bool:transient" from:who="storage('sapjs-demo-who', '')">
+        <p><input bind="who" transient placeholder="Your name"> <span text="state.who ? 'Hello, ' + state.who : 'Type a name, then reload'"></span></p>
+        <p><button class="pill" set:clock="!state.clock" text="state.clock ? 'Hide clock' : 'Show clock'">Show clock</button></p>
+        <p scope show="state.clock" hidden from:time="now(1000)"><output text="new Date(state.time).toLocaleTimeString()"></output></p>
       </main>
     </script>
   </div>

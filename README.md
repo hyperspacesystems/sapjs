@@ -110,7 +110,7 @@ The form's input is named `title`, the same as the row's field. On Enter, `trigg
 
 **Every change triggers one pass.** A pass rebuilds all in-memory state by reading the DOM top to bottom: every `state=`, `bind`, and `items=` is read into an object, `calc:` fields compute, then paints write only what changed. Two things are kept between passes: each element's parsed attributes, dropped the moment any of its attributes change, and the object of an `items=` row whose element and everything inside it are unchanged. A row that changed gets a new object; a kept row's declared fields are written back every pass, so a format that changes them sees them restored, while properties a format adds stay on it until the row changes. No field value survives a change to the element it came from: a kept row's fields are restored from its last read, and any change at or below that row discards it, which is why a hand-edit in devtools, a console paste, or a live-sync morph all just work: each is simply the next pass's input.
 
-**The page is saved fully painted.** What a pass paints from the records (text, attributes, classes, what is shown or hidden) is ordinary content of the page and is saved with it. So the HTML file is complete before any script runs, and a file that was saved settled mounts with zero writes. Two things are left out on purpose: `each` view rows, which every tab draws for itself, and paints that differ per tab, which go in a `clay="freeze"` element.
+**The page is saved fully painted.** Paints and `each=` rows are saved in the HTML file, so the page shows its lists and computed values before any script runs and mounts with zero writes. When ClayJS saves, full SapJS (`sap.js`, not the SapJS core that ClayJS loads by itself) paints the copy being saved at rest, as a fresh open would show it, without changing the open tab. Searches, filters, sorts, open accordions and open records never reach the file, and need no `clay="freeze"` wrapper. A tab already at rest skips this pass. Without ClayJS, a host calls `Sap.atRest(copy)` on a copy of the page before writing it, never on the live page.
 
 **Passes are batched.** A burst of writes coalesces into one pass on the next microtask, so reading painted output on the line right after a write sees the old DOM. Call `Sap.refresh()` for an immediate synchronous pass when you must read painted output now.
 
@@ -309,7 +309,7 @@ An `items=` list placed inside a `detail=` panel is a mount error (`E17`). A nes
 - Inside a row, `item` is the array element, and `state` in both paints and click actions is the nearest scope: the scope around the list, or a `scope` on or inside the row. Paints, `show`, `effect` and actions work. When the row stands for a record, a `bind` or `set:` for a field the record owns reads from it and writes through to it; any other field resolves where the list is drawn, and a `bind` that matches neither is `E43`. A bare `scope` on the `<template>` root gives every drawn row its own state: its `state=` fields live on the row element (declare them `:transient` to keep them out of the file), follow the row through a reorder, and end when the row leaves the list. A `bind` in such a row still edits the record. A `bind` inside a `scope` that sits inside the row belongs to that scope. Controls inside a `<form trigger-add>` are composers and are never painted over. `calc:` inside rows is not evaluated.
 - A `detail=` panel inside a row is not supported: it never resolves. Put the panel outside the list and key it on the row instead.
 - When the element is a row from an `items=` list, actions reach that record: `trigger-remove` removes it, `Sap(el)` returns its proxy.
-- Rows carry `clay="editor-ui"` and `data-key`, so ClayJS keeps them out of saves and live sync. They never count as mount writes.
+- Rows are saved in the file with `data-key` and `sap-drawn` (a template fingerprint), so the list shows before scripts run. A fresh open takes them back by key with no writes at mount, drawing again if the template changed. ClayJS leaves rows out of comparisons, undo and merges.
 - A missing or duplicate key (`E41`), a non-array (`E40`) or a bad template (`E42`) is reported, and the list keeps its last good rows.
 - After a pass that changed any row, the app root fires `sap:views-updated` (bubbles), for code that decorates rows, such as search highlighting.
 - Nest them by placing an `each` container in the template: `each="item.rows"` reads the outer row's element.
@@ -320,7 +320,7 @@ An `items=` list placed inside a `detail=` panel is a mount error (`E17`). A nes
 
 **Yes/no fields.** `:bool` stores a word (`x="true"`/`x="false"`) for values CSS or `show-when:` compares. `:presence` stores existence: true writes `x=""`, false removes the attribute, so `[data-done]` selectors work; its default is only a reset target. HTML's own boolean attributes (`open`, `disabled`, `novalidate`) always use presence.
 
-**Detail across nested lists and in dialogs.** `detail="lists.cards by state.open"` finds a card in any list. On a `<dialog>`, `detail=` calls `showModal()` and `close()`, and a user close clears a plain `state.NAME` key. Wrap such a dialog in `clay="freeze"` so its `open` attribute is never saved (`W31`; `editor-ui` would remove the dialog from the file), and declare its key `:transient` so a selection is never saved or synced.
+**Detail across nested lists and in dialogs.** `detail="lists.cards by state.open"` finds a card in any list. On a `<dialog>`, `detail=` calls `showModal()` and `close()`, and a user close clears a plain `state.NAME` key. Declare its key `:transient` so a selection is never saved or synced. A `<dialog detail>` or a `detail=` panel needs no `clay="freeze"` wrapper: a save writes the dialog closed and paints the closed panel with an empty record, without changing the open tab.
 
 ## Named templates and use
 
@@ -349,6 +349,41 @@ An `items=` list placed inside a `detail=` panel is a mount error (`E17`). A nes
 - `each="EXPR" use="NAME"` draws every row from the named template, with no `<template>` inside the `each=` element. When that template has `state=`, every row gets its own scope with those fields. A template can use itself through `each`, so data shaped like a tree (JSON with `children`) draws to any depth.
 - `use` is in full Sap only. In the Sap core that ClayJS loads by itself, `use` halts with `E50`.
 - Not in this version: passing a value from outside other than as an attribute on the host, and slots that place author content inside a host.
+
+---
+
+## Sources and mounts
+
+`from:FIELD="SOURCE"` on a scope gives that scope a field whose value comes from a source. A scope here is the app root, a `scope` element, a saved row, a `use` host, or a row of `each` whose `<template>` root has `scope`. The field is never saved in the file. Every part of the page reads the same value in one pass: calcs, `each=` lists, rows, widgets and paints. `mount:NAME="INPUT"` on any element runs a handler for a chart, a map or an editor while the element is on the page and shown.
+
+```html
+<main sap state="q:transient" from:tab="url('tab', 'all')"
+      from:people="json(state.q ? '/api/people?q=' + encodeURIComponent(state.q) : null, [], { debounce: 200 })">
+  <input type="search" bind="q" transient>
+  <p show="state.people.waiting" hidden>Searching</p>
+  <p show="state.people.error" hidden text="state.people.error"></p>
+  <ul each="state.people.data" key="item.id">
+    <template><li text="item.name"></li></template>
+  </ul>
+  <canvas mount:chart="state.people.data.map((p) => p.score)"></canvas>
+</main>
+
+<script>
+  Sap.mounts.chart = (el, scores) => {
+    const chart = makeChart(el, scores);
+    return { update: (next) => chart.setData(next), destroy: () => chart.remove() };
+  };
+</script>
+```
+
+- `url(key, default)` reads and writes the address bar: `url('q', '')` is `?q=`, `url('#tab', 'all')` is `#tab=` in the hash, and `url('#', '')` is the whole hash. Writing replaces the address. Passing `{ history: "push" }` as a third argument adds a history entry instead. Setting the field back to its default removes the key. `storage(key, default)` reads and writes `localStorage`, or `sessionStorage` with `{ session: true }`. A default that is not a string makes the value JSON. Another tab's change arrives too, and when storage is blocked the value lasts for this tab.
+- `now(ms)` is the time in milliseconds, updated every `ms` milliseconds (default `1000`). `json(url, initial, options)` fetches JSON and gives `{ data, waiting, error }`, with options `debounce` (milliseconds), `method`, `headers` and `body`. When `url` is `null` or `""`, no request runs, `data` is `initial`, and `waiting` is `false`. `task(input, (input, signal) => promise, initial, options)` does the same for any async function, where `signal` is an `AbortSignal`. It runs when `input` is not `null`, `undefined`, `false` or `""`. When a source's arguments change, the old source stops, any running request is aborted, and an answer that arrives late from it is dropped. `waiting` is `true` as soon as the new request is set up.
+- A source runs while its element is on the page and shown: no `hidden` on it or on an element around it, and not inside a closed `<dialog>`. It stops when the element is hidden or leaves the page, and starts again when it is shown.
+- `set:`, `bind` and `Sap(el).FIELD = value` write a field from `url` or `storage`. A `bind` on such a field shows the source's value and writes back to it. Mark the control `transient`. `now`, `json` and `task` cannot be written, and a write reports `E71`.
+- Register your own source with `Sap.sources.NAME = (...args) => ({ initial, rest, start(push), set })`, or `Sap.config({ sources: { NAME } })`. `initial` is the first value. `rest` is optional and sets the value a save writes for the field; without `rest`, a save writes `initial`. `start(push)` begins the work, calls `push(value)` with each new value, and returns a function that stops it. `set(value)` is optional and makes the field writable.
+- `mount:NAME="INPUT"` on any element runs `Sap.mounts.NAME(el, input)` once the element is on the page and shown (`mount:NAME` with no value passes `undefined`). When the input changes by value (a new array with the same items is no change), Sap calls `handle.update(input)` on what the handler returned, or, when the handler returned a function, calls that function and runs the handler again. When the element is hidden or leaves the page, Sap calls `handle.destroy()`, or the returned function. ClayJS treats what a `mount:` handler draws inside its element like what a paint writes, leaving it out of comparisons, undo and merges. `effect=` stays for one line side effects with no cleanup.
+- None of `E70` through `E74` halts the app. `E70` means `from:` is not a source, or sits on an element that is not a scope. `E71` is a write to a source that cannot be written, and `E72` means the field is also declared on the same scope (`state=` or `calc:`). `E73` means `Sap.mounts` has no handler with that name (the element is left as it is), and `E74` means a source or handler threw (the last good value is kept).
+- `from:` and `mount:` are in full Sap only. In the Sap core that ClayJS loads by itself, they halt with `E50`.
 
 ---
 
@@ -385,6 +420,7 @@ sap ✓ main[sap] · fields 12 · calcs 4 · paints 18 · actions 6 · lists 2 �
 | `E31` | `bind` on a password without `transient` |
 | `E40`–`E43` | `each`: not an array, a missing or duplicate key, a bad template, `bind` inside a row |
 | `E60`–`E66` | `use`: missing, bad or duplicate template, cycle, deep nesting, host content, or `use` on row, list, `detail`, root or an element that cannot hold a drawn copy (`<input>`, `<textarea>`, `<img>`) |
+| `E70`–`E74` | `from:` and `mount:`: bad source or scope, unwritable source, duplicate field, missing handler, or source or handler threw |
 | `E52` | a plugin did not load; the element that asked for it keeps its saved content |
 
 Errors that contradict the file's structure halt the app at mount (no listeners arm, the file stays byte-frozen). Everything else degrades per element.
@@ -439,9 +475,9 @@ Sap runs standalone in any HTML file. When `window.hyperclay` is present it ride
 
 **The core build.** `dist/sap-core.min.js` (about 53 KB minified, 19 KB gzipped, against 77 KB and 27 KB for `dist/sap.min.js`) is the same source with records and paints only. ClayJS loads it by itself on any page with a `[sap]` root. `calc:`, `each`, `detail`, `effect`, `invalid`, the actions and `Sap(el)` halt with `E50` naming full sapjs, and loading `sap.js` takes the page over with no markup change. `Sap.why` and `Sap.doctor` are full-only.
 
-**Where paints live in the saved HTML file.** A paint computed only from the records (a count, a total, a card's badge) is ordinary saved content: author the file pre-painted, and under ClayJS a merge leaves painted values out and Sap repaints them from the merged records, so two tabs never conflict over a total. A paint that differs per tab (today's date, the locale, the URL, the search box, runtime-loaded data) belongs in a `clay="freeze"` scratchpad: ClayJS saves and syncs the element but never its contents, and a scratchpad that arrives from a peer is empty. Fill it from an `effect` on the scratchpad, which runs on every pass:
+**Where paints live in the saved HTML file.** A paint computed only from the records (a count, a total, a card's badge) is ordinary saved content: author the file already painted, and under ClayJS a merge leaves painted values out and SapJS repaints them from the merged records, so two tabs never conflict over a total. When ClayJS saves, full SapJS paints the copy being saved at rest, as a fresh open would show it, without changing the open tab. Every `transient` field is at its default, every unsaved control matches its attributes, every `from:` field is at its source's rest value, every closed `detail=` panel is painted with an empty record, and every `detail` dialog is closed. What one tab shows never reaches the file, including a `show=` filter on saved records that reads a `transient` field, so do not add `clay="freeze"`. `effect=` and `mount:` handlers do not run on that copy: what they drew is saved as the saving tab shows it, and ClayJS treats it like any other paint. Put a value that differs per tab, such as today's date, the locale or the address, in a source and a `text=` paint so the file holds what a fresh open would paint (for `now()`, the time of the save):
 
-    <span class="due-slot" clay="freeze" effect="paintDue(el, item.$el)"></span>
+    <main sap from:today="now(60000)"><time text="new Date(state.today).toLocaleDateString()"></time></main>
 
 No configuration. The same file works offline and online.
 

@@ -38,7 +38,7 @@ var Sap = (() => {
       ring.push(trigger);
       if (ring.length > 8) ring.shift();
     }
-    function schedule(app, trigger, changes) {
+    function schedule2(app, trigger, changes) {
       note(trigger);
       if (changes) {
         if (app._broken || app.halted) app._changes = false;
@@ -94,7 +94,7 @@ var Sap = (() => {
       while (queued) drain();
       return ran;
     }
-    return { schedule, runNow, flushNow };
+    return { schedule: schedule2, runNow, flushNow };
   }
 
   // src/errors.js
@@ -133,11 +133,15 @@ var Sap = (() => {
     E63: { slug: "template-cycle", behavior: "ERR" },
     E65: { slug: "use-host-content", behavior: "ERR" },
     E66: { slug: "use-on-record", behavior: "ERR" },
+    E70: { slug: "not-a-source", behavior: "ERR" },
+    E71: { slug: "read-only-source", behavior: "ERR" },
+    E72: { slug: "source-field-taken", behavior: "ERR" },
+    E73: { slug: "unknown-mount", behavior: "ERR" },
+    E74: { slug: "source-threw", behavior: "ERR" },
     E52: { slug: "plugin-not-loaded", behavior: "ERR" },
     W03: { slug: "unknown-colon-attribute", behavior: "WARN" },
     W04: { slug: "expression-in-when", behavior: "WARN" },
-    W30: { slug: "nonzero-mount-writes", behavior: "WARN" },
-    W31: { slug: "detail-dialog-saved-open", behavior: "WARN" }
+    W30: { slug: "nonzero-mount-writes", behavior: "WARN" }
   };
   var NATIVE_BOOLEANS = [
     "disabled",
@@ -234,8 +238,10 @@ var Sap = (() => {
     return parts.join(" > ");
   }
   var Diagnostics = class {
-    constructor(appName) {
+    // quiet: nothing reaches the console (the copy a save paints reports nothing new).
+    constructor(appName, quiet = false) {
       this.appName = appName;
+      this.quiet = quiet;
       this.errors = [];
       this.warnings = [];
       this.halted = false;
@@ -260,7 +266,7 @@ var Sap = (() => {
       if (rec.problem) out.push(`  problem: ${rec.problem}`);
       if (rec.didYouMean) out.push(`  did you mean: ${rec.didYouMean}`);
       if (rec.fix) out.push(`  fix: ${rec.fix}`);
-      (code[0] === "W" ? console.warn : console.error)(out.join("\n"));
+      if (!this.quiet) (code[0] === "W" ? console.warn : console.error)(out.join("\n"));
       return rec;
     }
     error(code, el, info = {}) {
@@ -333,6 +339,9 @@ var Sap = (() => {
   function ownerOf(name) {
     return (boundaries.get(name) || directives.get(name) || {}).plugin;
   }
+  function engineDirective(name, key, parse) {
+    directives.set(name, { name, plugin: "sap", key, impure: true, parse });
+  }
   function directiveFor(name) {
     return directives.get(name);
   }
@@ -372,14 +381,25 @@ var Sap = (() => {
   var NATIVE_PROPS = { readonly: "readOnly", novalidate: "noValidate" };
   var idSeq = 0;
   var runtimeKeys = /* @__PURE__ */ new WeakMap();
+  var copyKeys = null;
+  function withCopyKeys(fn) {
+    const outer = copyKeys;
+    copyKeys = { seq: 0, keys: /* @__PURE__ */ new WeakMap() };
+    try {
+      return fn();
+    } finally {
+      copyKeys = outer;
+    }
+  }
   function keyOf(el, prefix = "sap") {
     const dataId = el.getAttribute("data-id");
     if (dataId) return dataId;
     if (el.id) return el.id;
-    let key = runtimeKeys.get(el);
+    const store = copyKeys ? copyKeys.keys : runtimeKeys;
+    let key = store.get(el);
     if (!key) {
-      key = `${prefix}-${(idSeq++).toString(36)}`;
-      runtimeKeys.set(el, key);
+      key = `${prefix}-${(copyKeys ? copyKeys.seq++ : idSeq++).toString(36)}`;
+      store.set(el, key);
     }
     return key;
   }
@@ -396,11 +416,16 @@ var Sap = (() => {
     const name = host2.getAttribute("use");
     const app = host2.closest("[sap]");
     let shared = null;
-    for (const t of host2.ownerDocument.querySelectorAll("template[name]")) {
-      if (t.getAttribute("name") !== name) continue;
-      const owner = t.parentElement && t.parentElement.closest("[sap]");
-      if (owner === app) return t;
-      if (!owner && !shared) shared = t;
+    const top = host2.getRootNode();
+    for (const scope of top === host2.ownerDocument ? [top] : [top, host2.ownerDocument]) {
+      if (!scope.querySelectorAll) continue;
+      for (const t of scope.querySelectorAll("template[name]")) {
+        if (t.getAttribute("name") !== name) continue;
+        const owner = t.parentElement && t.parentElement.closest("[sap]");
+        if (owner === app) return t;
+        if (!owner && !shared) shared = t;
+      }
+      if (shared) return shared;
     }
     return shared;
   }
@@ -478,12 +503,26 @@ var Sap = (() => {
   }
   function ownsField(rowEl, field) {
     if (!rowEl || rowEl.nodeType !== 1 || !rowEl.hasAttribute("item")) return false;
-    if (ownedBind(rowEl, field) || ownedItems(rowEl, field)) return true;
+    if (ownedBind(rowEl, field) || ownedItems(rowEl, field) || rowEl.hasAttribute("from:" + field)) return true;
     return parseStateDecl(rowEl.getAttribute("state") || "").some((d) => d.name === field);
   }
-  function recordElOf(item) {
+  function recordElOf(item, near = null) {
     const el = item && item.$el;
-    return el && el.nodeType === 1 && el.isConnected && el.hasAttribute("item") ? el : null;
+    if (!el || el.nodeType !== 1 || !el.hasAttribute("item")) return null;
+    return (near ? el.getRootNode() === near.getRootNode() : el.isConnected) ? el : null;
+  }
+  var FORM_CONTROL = /^(input|select|textarea)$/;
+  function transientBind(el) {
+    if (el.hasAttribute("transient")) return true;
+    const field = el.getAttribute("bind");
+    for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+      const d = declsOf(cur).find((x) => x.name === field);
+      if (d) return d.transient;
+      if (cur.hasAttribute("item") || cur.hasAttribute("detail")) return false;
+      if (cur.hasAttribute("sap-drawn") && cur.parentElement && cur.parentElement.hasAttribute("each")) return false;
+      if (cur.hasAttribute("sap")) break;
+    }
+    return FORM_CONTROL.test(el.localName) && !el.hasAttribute("persist");
   }
   function isComposer(el) {
     return !!el.closest("form[trigger-add]");
@@ -687,8 +726,8 @@ var Sap = (() => {
   }
   function money(v, digits) {
     const x = n(v);
-    const shown = Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-    return (x < 0 && /[1-9]/.test(shown) ? "-$" : "$") + shown;
+    const shown2 = Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    return (x < 0 && /[1-9]/.test(shown2) ? "-$" : "$") + shown2;
   }
   var formats = {
     usd: (v) => money(v, 0),
@@ -802,6 +841,7 @@ ${src}` : `"use strict"; return (${src});`;
     if (entry.error) throw entry.error;
     return entry.fn(state, item, el, root, formats, num, sum, count, avg, min, max, plural, days);
   }
+  var helperScope = () => [helperNames, helperValues];
   function topoSort(calcs) {
     const byName = /* @__PURE__ */ new Map();
     for (const c of calcs) byName.set(c.name, c);
@@ -1675,7 +1715,8 @@ ${src}` : `"use strict"; return (${src});`;
     const plans = beginPlans(app.root);
     let pass = null;
     try {
-      withDomMutationPaused(() => {
+      if (opts.trigger === "rest") pass = runPassBody(app, opts);
+      else withDomMutationPaused(() => {
         pass = runPassBody(app, opts);
       });
     } finally {
@@ -1697,7 +1738,7 @@ ${src}` : `"use strict"; return (${src});`;
     app.diag.errors = [];
     const changes = opts.full || app._changes === false ? null : app._changes || NONE2;
     app._changes = null;
-    const waiting = /* @__PURE__ */ new Set();
+    const waiting2 = /* @__PURE__ */ new Set();
     const wanted = /* @__PURE__ */ new Map();
     const want = (names, el) => names.map((name) => wanted.get(name)?.push(el) ?? wanted.set(name, [el]));
     const rootCtx = { root: rootObj, state: rootObj, item: null, ownerEl: root, projection: false };
@@ -1747,22 +1788,22 @@ ${src}` : `"use strict"; return (${src});`;
       }
     }
     function collectEl(el, plan, ctx) {
-      let kept = false;
-      if (plan.waits) waiting.add(plan.waits);
+      let kept3 = false;
+      if (plan.waits) waiting2.add(plan.waits);
       if (plan.wants) {
         want(plan.wants, el);
-        kept = true;
+        kept3 = true;
       }
       if (recording && plan.impure) recording.pure = false;
       if (plan.paints) {
-        kept = true;
+        kept3 = true;
         for (const def of plan.paints) {
           if (def.kind === "when") whenFields.add(def.field);
           paints.push({ def, el, ctx });
         }
       }
-      for (const f of features) if (f.collect && f.collect(pass, el, plan, ctx) !== false) kept = true;
-      if (recording && kept) {
+      for (const f of features) if (f.collect && f.collect(pass, el, plan, ctx) !== false) kept3 = true;
+      if (recording && kept3) {
         if (plan.calcs) recording.pure = false;
         recording.collects.push(el, plan);
       }
@@ -1794,7 +1835,7 @@ ${src}` : `"use strict"; return (${src});`;
           collectEl(el, plan, ctx);
           handleItems(el, scopeObj, ctx);
         } else if (plan.waits) {
-          waiting.add(plan.waits);
+          waiting2.add(plan.waits);
         } else {
           const enter = boundaries2[plan.boundary];
           if (enter) enter(pass, el, plan, scopeObj, ctx);
@@ -1824,8 +1865,8 @@ ${src}` : `"use strict"; return (${src});`;
       for (let rowEl = listEl.firstElementChild; rowEl; rowEl = rowEl.nextElementSibling) {
         const rp = planOf(rowEl);
         if (!rp.item || rp.template || rp.cms) continue;
-        const kept = keep ? keptRow(rowEl) : void 0;
-        arr.push(kept && kept.plan === rp && Object.isExtensible(kept.obj) && reuseRow(kept, rowEl, i, ctx) || readRow(rowEl, rp, i, ctx, keep));
+        const kept3 = keep ? keptRow(rowEl) : void 0;
+        arr.push(kept3 && kept3.plan === rp && Object.isExtensible(kept3.obj) && reuseRow(kept3, rowEl, i, ctx) || readRow(rowEl, rp, i, ctx, keep));
         i++;
       }
     }
@@ -1867,8 +1908,8 @@ ${src}` : `"use strict"; return (${src});`;
       const obj = rec.obj;
       try {
         if (obj.$index !== i) Object.defineProperty(obj, "$index", { value: i, enumerable: false, configurable: true });
-        const live = rec.presence;
-        for (let k = 0; k < live.length; k += 2) obj[live[k]] = rowEl.hasAttribute(live[k + 1]);
+        const live2 = rec.presence;
+        for (let k = 0; k < live2.length; k += 2) obj[live2[k]] = rowEl.hasAttribute(live2[k + 1]);
         const f = rec.fields;
         for (let k = 0; k < f.length; k += 2) obj[f[k]] = f[k + 1];
       } catch {
@@ -1898,7 +1939,7 @@ ${src}` : `"use strict"; return (${src});`;
       changes,
       full: changes === null,
       trigger: opts.cause || opts.trigger || "refresh",
-      waiting,
+      waiting: waiting2,
       wanted,
       draws: 0,
       viewDraws: 0
@@ -1911,7 +1952,7 @@ ${src}` : `"use strict"; return (${src});`;
       if (opts.cacheReads !== false) endReads(reads);
     }
     if (app.halted) return pass;
-    if (waiting.size) return pass;
+    if (waiting2.size) return pass;
     for (const f of features) if (f.afterIntake) f.afterIntake(pass);
     if (pending.length && whenFields.size) {
       for (const w of pending) {
@@ -2143,12 +2184,15 @@ ${src}` : `"use strict"; return (${src});`;
         if (el.hasAttribute("items") || el.hasAttribute("name")) for (let c = el.content.firstElementChild; c; c = c.nextElementSibling) descend(c);
         return;
       }
-      if (el.hasAttribute("sap-drawn") && el.parentElement.hasAttribute("use")) return;
+      if (drawnCopy(el)) return;
       visit(el);
       if (closedBoundary(el)) return;
       for (let c = el.firstElementChild; c; c = c.nextElementSibling) descend(c);
     }
   }
+  var skips = [(el) => el.hasAttribute("sap-drawn") && !!el.parentElement && el.parentElement.matches("[use],[each]")];
+  var drawnCopy = (el) => skips.some((skip) => skip(el));
+  var addLintSkip = (skip) => skips.push(skip);
   function lintApp(root, diag) {
     let halted = false;
     const halt = (code, el, info) => {
@@ -2156,7 +2200,7 @@ ${src}` : `"use strict"; return (${src});`;
       halted = true;
     };
     const tw = root.ownerDocument.createTreeWalker(root, 5, {
-      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") || n2.hasAttribute("sap-drawn") && n2.parentElement.hasAttribute("use") ? 2 : 3
+      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") || drawnCopy(n2) ? 2 : 3
     });
     const MOUSTACHE = /\{\{.*\}\}/;
     let node;
@@ -2263,13 +2307,6 @@ ${src}` : `"use strict"; return (${src});`;
         halt("E34", el, {
           problem: "transient and persist are opposite: persist forces the live value into the saved bytes, leaking exactly what transient drops",
           fix: "remove one \u2014 transient to keep it out of the file, or persist to save it"
-        });
-      }
-      if (el.tagName === "DIALOG" && el.hasAttribute("detail") && !(el.parentElement && el.parentElement.closest('[clay~="freeze"], [freeze], [save-freeze]'))) {
-        diag.warn("W31", el, {
-          attr: "detail",
-          problem: "a detail dialog writes open when it opens, and that attribute would be saved into the file",
-          fix: 'wrap the dialog in an element with clay="freeze" (not editor-ui, which removes it from the file), and make its key field transient'
         });
       }
       if (el.hasAttribute("item") && !el.hasAttribute("template") && el.parentNode && el.parentNode.nodeType === 1) {
@@ -2534,7 +2571,10 @@ ${src}` : `"use strict"; return (${src});`;
       for (const k in made.api) if (k in Sap2) refuse(`cannot add Sap.${k}: the name is taken`);
       publish(def);
       const feature = { ...made, name, order: def.order, boundary: {} };
-      for (const n2 in def.boundaries) feature.boundary[n2] = made.boundaries[n2];
+      for (const h of ["begin", "collect", "afterIntake", "compute", "reconcile", "afterPaint"]) {
+        if (typeof made[h] === "function") feature[h] = (pass, ...args) => pass.trigger === "rest" ? void 0 : made[h](pass, ...args);
+      }
+      for (const n2 in def.boundaries) feature.boundary[n2] = (pass, ...args) => pass.trigger === "rest" ? void 0 : made.boundaries[n2](pass, ...args);
       for (const h of def.helpers || []) helpers[h] = made.helpers[h];
       for (const k in made.formats) if (!(k in formats)) formats[k] = made.formats[k];
       registerFeature(feature);
@@ -2618,6 +2658,7 @@ ${src}` : `"use strict"; return (${src});`;
       return [...found].filter((n2) => n2 && !installed2.has(n2));
     }
     setPassHost((app, pass) => {
+      if (pass.trigger === "rest") return;
       for (const name of /* @__PURE__ */ new Set([...pass.wanted.keys(), ...pass.waiting, ...listed(app.root)])) {
         if (installed2.has(name)) continue;
         const error = failed.get(name);
@@ -2851,6 +2892,479 @@ ${src}` : `"use strict"; return (${src});`;
     }
   }
 
+  // src/ownership.js
+  function handlerOwnsInside(el) {
+    return !/^(input|textarea|select)$/.test(el.localName) && !el.isContentEditable && !el.hasAttribute("contenteditable") && !el.querySelector("[item],[items],[bind],[contenteditable],[use],[scope],[each],[sap],[detail]");
+  }
+
+  // src/features/sources.js
+  engineDirective("from:", "froms", (name, src) => ({ name, src }));
+  engineDirective("mount:", "mounts", (name, src) => ({ name, src: src.trim() }));
+  addLintSkip((el) => [...el.attributes].some((a) => a.name.startsWith("mount:")) && handlerOwnsInside(el));
+  var RECIPE = Symbol("sap.source");
+  var CLOCK = Symbol("sap.clock");
+  var sources = /* @__PURE__ */ Object.create(null);
+  var mounts = /* @__PURE__ */ Object.create(null);
+  var schedule = () => {
+  };
+  var live = /* @__PURE__ */ new Set();
+  function connectSources(fn) {
+    schedule = fn;
+  }
+  function stopAll() {
+    for (const run2 of live) run2.halt();
+    live.clear();
+    kept.clear();
+  }
+  var compiled = /* @__PURE__ */ new Map();
+  var paramNames = /* @__PURE__ */ new Map();
+  function paramName(n2) {
+    if (!paramNames.has(n2)) {
+      let ok = /^[a-z_$][\w$]*$/i.test(n2) && !["state", "item", "el", "root", "fmt", "num", "sum", "count", "avg", "min", "max", "plural", "days"].includes(n2);
+      try {
+        if (ok) new Function(n2, '"use strict"');
+      } catch {
+        ok = false;
+      }
+      paramNames.set(n2, ok);
+    }
+    return paramNames.get(n2);
+  }
+  function recipeFn(src) {
+    const [helperNames2, helperValues2] = helperScope();
+    const names = Object.keys(sources).filter((n2) => paramName(n2) && !helperNames2.includes(n2));
+    const key = names.join(",") + "\0" + helperNames2.join(",") + "\0" + src;
+    let entry = compiled.get(key);
+    if (!entry) {
+      try {
+        const makers = names.map((name) => (...args) => ({ [RECIPE]: name, args }));
+        const fn = new Function(...names, ...helperNames2, `return function(state, item, el, root, fmt, num, sum, count, avg, min, max, plural, days) { "use strict"; return (${src}); }`)(...makers, ...helperValues2);
+        entry = { fn, error: null };
+      } catch (err) {
+        entry = { fn: null, error: err };
+      }
+      if (compiled.size > 256) compiled.clear();
+      compiled.set(key, entry);
+    }
+    return entry;
+  }
+  var sameRecipe = (a, b) => a[RECIPE] === b[RECIPE] && sameValue(a.args, b.args, true);
+  function shown(el) {
+    if (!el.isConnected || el.closest("[hidden], dialog:not([open])")) return false;
+    return typeof el.checkVisibility === "function" ? el.checkVisibility() : true;
+  }
+  function threw(app, el, attr, err) {
+    app.diag.error("E74", el, { attr, problem: String(err && err.message || err), fix: "the last good value is kept" });
+    setBeacon(el, "E74");
+  }
+  function sourceRun(recipe, app, el, attr, last) {
+    const run2 = { recipe, app, el, value: last, rest: last, def: {}, stop: null, token: 0, running: false, started: false };
+    try {
+      run2.def = sources[recipe[RECIPE]](...recipe.args) || {};
+      run2.value = run2.def.initial;
+      run2.rest = "rest" in run2.def ? run2.def.rest : run2.def.initial;
+      run2.ok = true;
+    } catch (err) {
+      threw(app, el, attr, err);
+    }
+    run2.start = () => {
+      const token = ++run2.token;
+      const push = (v) => {
+        if (run2.token !== token) return;
+        if (!run2.el.isConnected) return run2.halt();
+        if (Object.is(run2.value, v)) return;
+        run2.value = v;
+        schedule(run2.app, attr);
+      };
+      run2.running = true;
+      run2.started = true;
+      live.add(run2);
+      try {
+        run2.stop = run2.def.start ? run2.def.start(push) || null : null;
+      } catch (err) {
+        threw(app, el, attr, err);
+      }
+    };
+    run2.halt = () => {
+      run2.token++;
+      run2.running = false;
+      live.delete(run2);
+      const stop = run2.stop;
+      run2.stop = null;
+      if (stop) try {
+        stop();
+      } catch {
+      }
+    };
+    return run2;
+  }
+  function writeSource(run2, value, app, el, field) {
+    if (!run2.def.set) {
+      app.diag.error("E71", el, { key: field, problem: `"${field}" comes from a source that cannot be written`, fix: "write a field the source reads instead, or use a source with set" });
+      return;
+    }
+    let read;
+    try {
+      read = run2.def.set(value);
+    } catch (err) {
+      return threw(app, el, "from:" + field, err);
+    }
+    run2.value = read === void 0 ? value : read;
+    schedule(app, "set:" + field);
+  }
+  function recipeOf(pass, f, quiet) {
+    const out = runWith(recipeFn(f.def.src), f.ctx.state, f.ctx.item, f.el, f.ctx.root);
+    if (!out || !out[RECIPE] || !sources[out[RECIPE]]) {
+      if (!quiet) pass.app.diag.error("E70", f.el, {
+        attr: "from:" + f.def.name,
+        expr: f.def.src,
+        problem: "from: needs a source, such as url(), storage(), now(), json() or task()",
+        fix: `use calc:${f.def.name} for a value worked out from other fields`
+      });
+      return null;
+    }
+    return out;
+  }
+  var plain = (o) => !o.constructor || o.constructor === Object;
+  function sameValue(a, b, fns = false, path = []) {
+    if (Object.is(a, b)) return true;
+    if (fns && typeof a === "function" && typeof b === "function") return String(a) === String(b);
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || path.includes(a) || path.length > 50) return false;
+    if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+    const inner = [...path, a];
+    if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameValue(x, b[i], fns, inner));
+    if (!plain(a) || !plain(b)) return false;
+    const ka = Object.keys(a);
+    return ka.length === Object.keys(b).length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameValue(a[k], b[k], fns, inner));
+  }
+  function dropRemoved(el, plan) {
+    for (const name of Object.keys(el._sapFrom)) {
+      if (plan.froms && plan.froms.some((d) => d.name === name)) continue;
+      el._sapFrom[name].halt();
+      delete el._sapFrom[name];
+    }
+  }
+  function stopDetached() {
+    for (const run2 of [...live]) if (!run2.app.root.isConnected) run2.halt();
+  }
+  function firstRun(pass, f) {
+    let recipe = null;
+    try {
+      recipe = recipeOf(pass, f, true);
+    } catch {
+      return;
+    }
+    if (!recipe) return;
+    const run2 = f.map[f.def.name] = sourceRun(recipe, pass.app, f.el, f.attr);
+    if (pass.trigger === "rest") run2.value = run2.rest;
+  }
+  function ownerOf2(el, ctx) {
+    return ctx.owner || (el.hasAttribute("item") ? ctx.item : ctx.state);
+  }
+  var sourcesFeature = {
+    name: "sources",
+    order: 45,
+    begin(pass) {
+      pass.froms = [];
+      pass.mountsSeen = [];
+    },
+    collect(pass, el, plan, ctx) {
+      let kept3 = false;
+      if (plan.froms) {
+        kept3 = true;
+        const isScope = el.hasAttribute("sap") || el.hasAttribute("item") || isScopeBoundary(el);
+        const owner = ownerOf2(el, ctx);
+        const map = el._sapFrom || (el._sapFrom = /* @__PURE__ */ Object.create(null));
+        dropRemoved(el, plan);
+        for (const def of plan.froms) {
+          const attr = "from:" + def.name;
+          if (!isScope) {
+            pass.app.diag.error("E70", el, { attr, problem: "from: belongs on a scope: the app root, a scope, a row or an element with use", fix: "move it to the scope that should hold the field" });
+            continue;
+          }
+          if (Object.prototype.hasOwnProperty.call(owner, def.name) && !map[def.name] || plan.calcs && plan.calcs.some((c) => c.name === def.name)) {
+            pass.app.diag.error("E72", el, { attr, problem: `"${def.name}" is declared on this scope already`, fix: "give the source's field a name of its own" });
+            continue;
+          }
+          const f = { def, el, ctx, owner, map, attr };
+          if (!map[def.name] && pass.trigger !== "rest") firstRun(pass, f);
+          const run2 = map[def.name];
+          owner[def.name] = run2 ? run2.value : void 0;
+          if (run2 && !run2.def[CLOCK] && !sameValue(run2.value, run2.rest)) pass.restless = true;
+          pass.froms.push(f);
+        }
+      }
+      if (plan.bind != null && ctx.ownerEl && ctx.ownerEl.hasAttribute("from:" + plan.bind) && !isComposer(el)) {
+        kept3 = true;
+        const run2 = ctx.ownerEl._sapFrom && ctx.ownerEl._sapFrom[plan.bind];
+        if (run2) ownerOf2(ctx.ownerEl, ctx)[plan.bind] = run2.value;
+        el._sapViewBind = "from";
+        pass.paints.push({ def: { kind: "projection", field: plan.bind, from: "host" }, el, ctx });
+      }
+      if (!plan.froms && el._sapFrom) dropRemoved(el, plan);
+      if (plan.mounts) {
+        kept3 = true;
+        pass.mountsSeen.push({ el, ctx, defs: plan.mounts });
+      }
+      return kept3 ? void 0 : false;
+    },
+    afterIntake(pass) {
+      for (const f of pass.froms) {
+        if (f.map[f.def.name]) continue;
+        firstRun(pass, f);
+        const run2 = f.map[f.def.name];
+        if (!run2) continue;
+        f.owner[f.def.name] = run2.value;
+        if (!run2.def[CLOCK] && !sameValue(run2.value, run2.rest)) pass.restless = true;
+      }
+    },
+    afterPaint(pass) {
+      if (pass.trigger === "rest") return;
+      const app = pass.app;
+      const seen = /* @__PURE__ */ new Set();
+      let again = false;
+      for (const f of pass.froms) {
+        let run2 = f.map[f.def.name];
+        let recipe;
+        try {
+          recipe = recipeOf(pass, f);
+        } catch (err) {
+          app.diag.error("E24", f.el, { attr: f.attr, expr: f.def.src, problem: String(err.message) });
+          setBeacon(f.el, "E24");
+          if (run2) seen.add(run2);
+          continue;
+        }
+        if (!recipe) continue;
+        const on = shown(f.el);
+        if (!run2 || !sameRecipe(run2.recipe, recipe) || on && !run2.running && run2.started) {
+          if (run2) run2.halt();
+          run2 = f.map[f.def.name] = sourceRun(recipe, app, f.el, f.attr, run2 && run2.value);
+          if (run2.ok && f.el.getAttribute("sap-error") === "E74") clearBeacon(f.el);
+          if (!Object.is(f.owner[f.def.name], run2.value)) again = true;
+        }
+        seen.add(run2);
+        if (on && !run2.running) run2.start();
+        else if (!on && run2.running) run2.halt();
+      }
+      for (const m of pass.mountsSeen) {
+        const recs = m.el._sapMounts || (m.el._sapMounts = /* @__PURE__ */ Object.create(null));
+        for (const def of m.defs) {
+          const attr = "mount:" + def.name;
+          const handler = mounts[def.name];
+          if (typeof handler !== "function") {
+            app.diag.error("E73", m.el, { attr, problem: `Sap.mounts.${def.name} is not defined`, fix: `register Sap.mounts.${def.name} = (el, value) => ... before the page mounts` });
+            continue;
+          }
+          let input;
+          try {
+            input = def.src ? runWith(compile(def.src), m.ctx.state, m.ctx.item, m.el, m.ctx.root) : void 0;
+          } catch (err) {
+            app.diag.error("E24", m.el, { attr, expr: def.src, problem: String(err.message) });
+            setBeacon(m.el, "E24");
+            if (recs[def.name] && shown(m.el)) seen.add(recs[def.name]);
+            continue;
+          }
+          let rec = recs[def.name];
+          const on = shown(m.el);
+          if (rec && (!on || rec.handler !== handler)) {
+            rec.halt();
+            rec = null;
+          }
+          if (on && rec && !sameValue(rec.input, input)) {
+            rec.input = input;
+            if (rec.handle && typeof rec.handle.update === "function") {
+              try {
+                rec.handle.update(input);
+                clearBeacon(m.el);
+              } catch (err) {
+                threw(app, m.el, attr, err);
+              }
+            } else {
+              rec.halt();
+              rec = null;
+            }
+          }
+          if (on && !rec) {
+            rec = recs[def.name] = { app, input, handler, handle: null, halt: null };
+            rec.halt = () => {
+              live.delete(rec);
+              if (recs[def.name] === rec) delete recs[def.name];
+              const h = rec.handle;
+              rec.handle = null;
+              try {
+                if (typeof h === "function") h();
+                else if (h && typeof h.destroy === "function") h.destroy();
+              } catch {
+              }
+            };
+            live.add(rec);
+            try {
+              rec.handle = handler(m.el, input);
+              clearBeacon(m.el);
+            } catch (err) {
+              threw(app, m.el, attr, err);
+            }
+          }
+          if (rec) seen.add(rec);
+        }
+      }
+      for (const run2 of [...live]) if (run2.app === app && !seen.has(run2)) run2.halt();
+      if (again) schedule(app, "from");
+    }
+  };
+  function cast(v, def) {
+    if (typeof def === "boolean") return v === "true";
+    if (typeof def !== "number") return v;
+    const n2 = v === "" ? NaN : Number(v);
+    return Number.isNaN(n2) ? def : n2;
+  }
+  var peers = /* @__PURE__ */ new Map();
+  function joinPeers(id, push, read) {
+    const set = peers.get(id) || peers.set(id, /* @__PURE__ */ new Set()).get(id);
+    set.add(push);
+    push(read());
+    return () => set.delete(push);
+  }
+  var tellPeers = (id, read) => {
+    for (const push of peers.get(id) || []) push(read());
+  };
+  sources.url = (key, def = "", opts = {}) => {
+    const inHash = key[0] === "#";
+    const name = inHash ? key.slice(1) : key;
+    const params = () => new URLSearchParams(inHash ? location.hash.slice(1) : location.search);
+    const read = () => {
+      if (typeof location === "undefined") return def;
+      if (inHash && !name) {
+        if (!location.hash) return def;
+        try {
+          return decodeURIComponent(location.hash.slice(1));
+        } catch {
+          return location.hash.slice(1);
+        }
+      }
+      const v = params().get(name);
+      return v == null ? def : cast(v, def);
+    };
+    return {
+      initial: read(),
+      rest: def,
+      start(push) {
+        const on = () => push(read());
+        addEventListener("popstate", on);
+        addEventListener("hashchange", on);
+        const leave = joinPeers("url " + key, push, read);
+        return () => {
+          leave();
+          removeEventListener("popstate", on);
+          removeEventListener("hashchange", on);
+        };
+      },
+      set(v) {
+        const u = new URL(location.href);
+        const gone = v == null || Object.is(v, def) || String(v) === String(def);
+        if (inHash && !name) u.hash = gone ? "" : encodeURIComponent(v);
+        else {
+          const p = params();
+          if (gone) p.delete(name);
+          else p.set(name, String(v));
+          if (inHash) u.hash = p.toString();
+          else u.search = p.toString();
+        }
+        history[opts.history === "push" ? "pushState" : "replaceState"](history.state, "", u);
+        tellPeers("url " + key, read);
+        return read();
+      }
+    };
+  };
+  var kept = /* @__PURE__ */ new Map();
+  sources.storage = (key, def = "", opts = {}) => {
+    const id = (opts.session ? "session " : "local ") + key;
+    const area = () => {
+      try {
+        return opts.session ? sessionStorage : localStorage;
+      } catch {
+        return null;
+      }
+    };
+    const json = typeof def !== "string";
+    const read = () => {
+      if (kept.has(id)) return kept.get(id);
+      try {
+        const raw = area() && area().getItem(key);
+        if (raw != null) return json ? JSON.parse(raw) : raw;
+      } catch {
+      }
+      return def;
+    };
+    return {
+      initial: read(),
+      rest: def,
+      start(push) {
+        const on = (e) => {
+          if ((e.key === key || e.key === null) && (!e.storageArea || e.storageArea === area())) push(read());
+        };
+        addEventListener("storage", on);
+        const leave = joinPeers("storage " + id, push, read);
+        return () => {
+          leave();
+          removeEventListener("storage", on);
+        };
+      },
+      set(v) {
+        if (typeof v === "string" && json) v = cast(v, def);
+        try {
+          if (v === void 0 || sameValue(v, def)) area().removeItem(key);
+          else area().setItem(key, json ? JSON.stringify(v) : String(v));
+          kept.delete(id);
+        } catch {
+          kept.set(id, v);
+        }
+        tellPeers("storage " + id, read);
+        return read();
+      }
+    };
+  };
+  sources.now = (ms = 1e3) => ({
+    [CLOCK]: true,
+    initial: Date.now(),
+    start(push) {
+      if (!(ms > 0 && ms < 2 ** 31)) return null;
+      const id = setInterval(() => push(Date.now()), ms);
+      return () => clearInterval(id);
+    }
+  });
+  sources.task = (input, fn, initial = null, opts = {}) => {
+    const idle = input == null || input === false || input === "";
+    if (idle) return { initial: { data: initial, waiting: false, error: null } };
+    return {
+      initial: { data: initial, waiting: true, error: null },
+      start(push) {
+        const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        let over = false;
+        const go = () => {
+          Promise.resolve().then(() => fn(input, ctl && ctl.signal)).then(
+            (data) => {
+              if (!over) push({ data, waiting: false, error: null });
+            },
+            (err) => {
+              if (!over) push({ data: initial, waiting: false, error: String(err && err.message || err) });
+            }
+          );
+        };
+        const timer = opts.debounce > 0 ? setTimeout(go, opts.debounce) : (go(), null);
+        return () => {
+          over = true;
+          clearTimeout(timer);
+          if (ctl) ctl.abort();
+        };
+      }
+    };
+  };
+  sources.json = (url, initial = null, opts = {}) => sources.task(url, (u, signal) => fetch(u, { signal, method: opts.method, headers: opts.headers, body: opts.body }).then((r) => {
+    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`.trim());
+    return r.json();
+  }), initial, opts);
+
   // src/scope.js
   var ID_REF_ATTRS = [
     "for",
@@ -2889,17 +3403,18 @@ ${src}` : `"use strict"; return (${src});`;
     let cur = nearestScopeEl(fromEl) || appRoot;
     while (cur) {
       if (viewRow && !viewRow.contains(cur)) {
-        const src = recordElOf(viewRow._sapEachItem);
+        const src = recordElOf(viewRow._sapEachItem, appRoot);
         if (src && ownsField(src, field)) return holderOf(src, appRoot, field);
         const drawn = viewRow.parentElement && viewRow.parentElement._sapDrawnEl;
-        if (!drawn || !drawn.isConnected) return null;
+        if (!drawn || drawn.getRootNode() !== appRoot.getRootNode()) return null;
         viewRow = nearestViewRow(drawn);
         cur = nearestScopeEl(drawn) || appRoot;
         continue;
       }
+      if (fromOn(cur, field)) return { el: cur, from: cur._sapFrom[field] };
       if (cur._sapDetailRow && cur.hasAttribute("detail")) {
-        const shown = holderOf(cur._sapDetailRow, appRoot, field);
-        if (shown) return shown;
+        const shown2 = holderOf(cur._sapDetailRow, appRoot, field);
+        if (shown2) return shown2;
       }
       const control = projects(cur) ? null : ownedBind(cur, field);
       if (control && !isComposer(control)) return { control };
@@ -2910,9 +3425,10 @@ ${src}` : `"use strict"; return (${src});`;
     }
     return null;
   }
+  var fromOn = (el, field) => !!(el._sapFrom && el._sapFrom[field] && el.hasAttribute("from:" + field));
   function rowScopeHolding(el, viewRow, field) {
     for (let cur = el; cur && cur !== viewRow.parentElement; cur = cur.parentElement) {
-      if ((cur.hasAttribute("scope") || isUseHost(cur)) && (declOn(cur, field) || !projects(cur) && ownedBind(cur, field))) return cur;
+      if ((cur.hasAttribute("scope") || isUseHost(cur)) && (fromOn(cur, field) || declOn(cur, field) || !projects(cur) && ownedBind(cur, field))) return cur;
     }
     return null;
   }
@@ -2973,6 +3489,7 @@ ${src}` : `"use strict"; return (${src});`;
       return makeProxy(drawn, appRec, drawn.hasAttribute("item"));
     }
     function readField(ctxEl, appRec, field) {
+      if (fromOn(ctxEl, field)) return ctxEl._sapFrom[field].value;
       const control = projects(ctxEl) ? null : ownedBind(ctxEl, field);
       if (control) return carrierFor(control).read();
       const listEl = ownedItems(ctxEl, field);
@@ -2980,6 +3497,7 @@ ${src}` : `"use strict"; return (${src});`;
       const sub = ownedScope(ctxEl, field);
       if (sub) return makeProxy(sub, appRec, false);
       const held = holderOf(ctxEl, appRec.root, field);
+      if (held && held.from) return held.from.value;
       if (held && held.control) return carrierFor(held.control).read();
       if (held) {
         if (held.decl.transient) return readTransient(held.el, held.decl);
@@ -2998,6 +3516,7 @@ ${src}` : `"use strict"; return (${src});`;
       let cur = nearestScopeEl(ctxEl) || appRoot;
       while (cur) {
         for (const d of declsOf(cur)) names.add(d.name);
+        for (const a of cur.attributes) if (a.name.startsWith("from:")) names.add(a.name.slice(5));
         if (cur.hasAttribute("sap")) break;
         cur = nearestScopeEl(cur.parentElement);
       }
@@ -3009,6 +3528,7 @@ ${src}` : `"use strict"; return (${src});`;
     }
     function writeField(ctxEl, appRec, field, value) {
       const held = holderOf(ctxEl, appRec.root, field);
+      if (held && held.from) return writeSource(held.from, value, appRec, ctxEl, field);
       if (held && held.control) {
         if (!mayWriteRecord(held.control)) return;
         carrierFor(held.control).write(value);
@@ -3464,10 +3984,10 @@ ${src}` : `"use strict"; return (${src});`;
     }
     function routeInput(t, appRec) {
       const composer = t.hasAttribute("bind") && isComposer(t);
-      if (!composer && t._sapViewBind === "host" && t.hasAttribute("bind")) {
+      if (!composer && (t._sapViewBind === "host" || t._sapViewBind === "from") && t.hasAttribute("bind")) {
         const proxy = Sap2(t);
         if (proxy) proxy[t.getAttribute("bind")] = carrierFor(t).read();
-        carrierFor(t).mirror();
+        if (t._sapViewBind === "host" && !transientBind(t)) carrierFor(t).mirror();
         return true;
       }
       if (!composer && t.hasAttribute("bind") && nearestViewRow(t)) {
@@ -3592,7 +4112,7 @@ ${src}` : `"use strict"; return (${src});`;
     const scan = (el) => {
       for (const a of el.attributes) {
         const n2 = a.name;
-        if (n2.startsWith("calc:") || n2 === "text" || n2.startsWith("text:") || n2 === "show" || n2.startsWith("attr:") || n2.startsWith("class:") || n2.startsWith("css:") || n2 === "effect" || n2 === "invalid" || n2.startsWith("set:") || n2 === "detail") out.push({ el, attr: n2, src: a.value });
+        if (n2.startsWith("calc:") || n2 === "text" || n2.startsWith("text:") || n2 === "show" || n2.startsWith("attr:") || n2.startsWith("class:") || n2.startsWith("css:") || n2 === "effect" || n2 === "invalid" || n2.startsWith("set:") || n2 === "detail" || n2.startsWith("from:") || n2.startsWith("mount:")) out.push({ el, attr: n2, src: a.value });
       }
     };
     scan(root);
@@ -3696,6 +4216,18 @@ ${src}` : `"use strict"; return (${src});`;
     const o = walk(ctx.state);
     return o === void 0 ? walk(ctx.root) : o;
   }
+  function emptyAtRest(pass, el, parentObj, ctx) {
+    if (pass.trigger !== "rest") {
+      if (el._sapDetailHeld) pass.restless = true;
+      return;
+    }
+    for (const row of el.querySelectorAll("[each] > [sap-drawn]")) row.remove();
+    el._sapEmptied = true;
+    const blank = {};
+    const dctx = { root: ctx.root, state: parentObj, item: blank, ownerEl: el, projection: true };
+    pass.collectEl(el, planOf(el), dctx);
+    pass.walkScope(el, blank, dctx);
+  }
   function resolveDetail(pass, el, parentObj, ctx) {
     el._sapScope = parentObj;
     const spec = el.getAttribute("detail") || "";
@@ -3716,8 +4248,12 @@ ${src}` : `"use strict"; return (${src});`;
     }
     const row = Array.isArray(arr) && keyVal != null ? arr.find((r) => r && typeof r === "object" && r.$el && String(r.$key) === String(keyVal)) : null;
     el._sapDetailRow = row ? row.$el : null;
+    if (row) el._sapDetailHeld = true;
     if (row) forgetRow(row.$el);
-    if (el.tagName === "DIALOG") {
+    if (el.tagName === "DIALOG" && pass.trigger === "rest") {
+      el.removeAttribute("open");
+      if (!row) return emptyAtRest(pass, el, parentObj, ctx);
+    } else if (el.tagName === "DIALOG") {
       const k = row ? String(row.$key) : null;
       if (k !== el._sapDetailKey) {
         el._sapDetailKey = k;
@@ -3729,7 +4265,7 @@ ${src}` : `"use strict"; return (${src});`;
           el._sapEngineClose = true;
           el.close();
         }
-        return;
+        return emptyAtRest(pass, el, parentObj, ctx);
       }
       if (el.open) {
         el._sapOpenedFor = k;
@@ -3745,7 +4281,7 @@ ${src}` : `"use strict"; return (${src});`;
     } else {
       if (!row) {
         if (!el.hidden) el.hidden = true;
-        return;
+        return emptyAtRest(pass, el, parentObj, ctx);
       }
       if (el.hidden) el.hidden = false;
     }
@@ -3891,6 +4427,7 @@ ${src}` : `"use strict"; return (${src});`;
       } else if (n2.nodeType === 3) add("#" + n2.data);
       else if (n2.nodeType === 8) add("!" + n2.data);
     };
+    if (tmpl.hasAttribute("state")) add("state=" + tmpl.getAttribute("state"));
     if (tmpl.content.firstElementChild) walk(tmpl.content.firstElementChild);
     const fp = (h >>> 0).toString(36);
     seen.set(tmpl, fp);
@@ -3956,8 +4493,8 @@ ${src}` : `"use strict"; return (${src});`;
     }
     if (content.children.length !== 1) return `a named template needs exactly one element root, found ${content.children.length}`;
     for (const el of [content.firstElementChild, ...content.firstElementChild.querySelectorAll("*")]) {
-      const kept = keptInside(el, all);
-      if (kept) return `<${el.tagName.toLowerCase()}> inside the template ${kept}; drawn insides are drawn again from the template, so a value kept there is never saved`;
+      const kept3 = keptInside(el, all);
+      if (kept3) return `<${el.tagName.toLowerCase()}> inside the template ${kept3}; drawn insides are drawn again from the template, so a value kept there is never saved`;
     }
     return null;
   }
@@ -4157,6 +4694,23 @@ ${src}` : `"use strict"; return (${src});`;
       keys.push(ks);
     }
     let changes = 0;
+    const fp = fingerprint(pass, source);
+    if (!el._sapEach) {
+      const saved = /* @__PURE__ */ new Map();
+      for (let c = el.firstElementChild, nx; c; c = nx) {
+        nx = c.nextElementSibling;
+        if (!c.hasAttribute("sap-drawn")) continue;
+        const k = c.getAttribute("data-key");
+        if (k == null || saved.has(k)) {
+          c.remove();
+          changes++;
+          continue;
+        }
+        c._sapEachRow = true;
+        saved.set(k, c);
+      }
+      if (saved.size) el._sapEach = saved;
+    }
     if (named) {
       const sig = fingerprint(pass, source) + " " + (rowState || "");
       if (el._sapEachSig !== void 0 && el._sapEachSig !== sig && el._sapEach) {
@@ -4173,10 +4727,10 @@ ${src}` : `"use strict"; return (${src});`;
     let after = named ? null : tmpl;
     keys.forEach((k, i) => {
       let rowEl = prev.get(k);
+      if (rowEl && (rowEl.getAttribute("sap-drawn") !== fp || blueprint.firstElementChild && !rowEl.firstElementChild)) rowEl = null;
       if (!rowEl || rowEl.parentElement !== el) {
         rowEl = el.ownerDocument.importNode(blueprint, true);
-        const clay = (rowEl.getAttribute("clay") || "").split(/\s+/).filter(Boolean);
-        if (!clay.includes("editor-ui")) rowEl.setAttribute("clay", [...clay, "editor-ui"].join(" "));
+        rowEl.setAttribute("sap-drawn", fp);
         rowEl._sapEachRow = true;
         if (rowState) {
           const own = rowEl.getAttribute("state");
@@ -4260,6 +4814,7 @@ ${src}` : `"use strict"; return (${src});`;
       for (const def of plan.effects) pass.effects.push({ def, el, ctx });
     },
     afterPaint(pass) {
+      if (pass.trigger === "rest") return;
       for (const e of pass.effects) runEffect(e, pass.app);
     }
   };
@@ -4309,7 +4864,7 @@ ${src}` : `"use strict"; return (${src});`;
     return 0;
   }
   function keepSaved(el) {
-    if (el.hasAttribute("transient") || el.tagName !== "INPUT") return 0;
+    if (el.tagName !== "INPUT" || transientBind(el)) return 0;
     if (el.type === "radio" || el.type === "checkbox") {
       if (el.hasAttribute("checked") === el.checked) return 0;
       el.toggleAttribute("checked", el.checked);
@@ -4318,6 +4873,26 @@ ${src}` : `"use strict"; return (${src});`;
     if (el.getAttribute("value") === el.value) return 0;
     el.setAttribute("value", el.value);
     return 1;
+  }
+  function unsaved(el) {
+    let n2 = 0;
+    const drop = (c, a) => {
+      if (c.hasAttribute(a)) {
+        c.removeAttribute(a);
+        n2++;
+      }
+    };
+    if (el.type === "checkbox" || el.type === "radio") drop(el, "checked");
+    else if (el.tagName === "INPUT") drop(el, "value");
+    else if (el.tagName === "TEXTAREA") {
+      drop(el, "data-value");
+      if (el.firstChild) {
+        el.textContent = "";
+        n2++;
+      }
+    }
+    for (const o of el.querySelectorAll("option")) drop(o, "selected");
+    return n2;
   }
   var projectionFeature = {
     name: "projection",
@@ -4329,11 +4904,12 @@ ${src}` : `"use strict"; return (${src});`;
         return;
       }
       if (!(plan.bind != null && (ctx.view && !ctx.owner || ctx.projection) && !isComposer(el))) return false;
+      if (ctx.ownerEl && ctx.ownerEl._sapFrom && ctx.ownerEl._sapFrom[plan.bind]) return false;
       const field = plan.bind;
       const paints = pass.paints;
       if (!ctx.view) {
         paints.push({ def: { kind: "projection", field, from: null }, el, ctx });
-      } else if (ownsField(recordElOf(ctx.item), field)) {
+      } else if (ownsField(recordElOf(ctx.item, el), field)) {
         el._sapViewBind = "item";
         paints.push({ def: { kind: "projection", field, from: "item" }, el, ctx });
       } else if (field in ctx.state || field in ctx.root) {
@@ -4354,6 +4930,7 @@ ${src}` : `"use strict"; return (${src});`;
         const def = p.def;
         if (def.from === "host") {
           const held = holderOf(p.ctx.ownerEl, app.root, def.field);
+          if (held && held.from) return applyProjection(p.el, held.from.value) + unsaved(p.el);
           if (!held) {
             p.el._sapViewBind = null;
             app.diag.error("E43", p.el, {
@@ -4377,9 +4954,131 @@ ${src}` : `"use strict"; return (${src});`;
     }
   };
 
+  // src/at-rest.js
+  var CHOICE = /^(checkbox|radio)$/;
+  function firstEnabled(el) {
+    return [...el.options].findIndex((o) => !o.disabled && !(o.parentElement && o.parentElement.localName === "optgroup" && o.parentElement.disabled));
+  }
+  function controlAtRest(el) {
+    if (el.localName === "select") {
+      if (!el.multiple && !el.querySelector("option[selected]")) return el.selectedIndex === Math.max(firstEnabled(el), 0) || el.selectedIndex === -1;
+      return [...el.options].every((o) => o.selected === o.defaultSelected);
+    }
+    if (el.localName === "input" && CHOICE.test(el.type)) return el.checked === el.defaultChecked;
+    if (el.localName === "input" || el.localName === "textarea") return el.value === el.defaultValue;
+    return true;
+  }
+  function resetControl(el) {
+    if (el.localName === "select") {
+      for (const o of el.options) o.selected = o.defaultSelected;
+      if (!el.multiple && !el.querySelector("option[selected]") && el.options.length) el.selectedIndex = Math.max(firstEnabled(el), 0);
+    } else if (el.localName === "input" && CHOICE.test(el.type)) el.checked = el.defaultChecked;
+    else if (el.localName === "input" || el.localName === "textarea") el.value = el.defaultValue;
+  }
+  var KEPT = '[sap-ignore],template,[template],[cms-template],[clay~="freeze"]';
+  var kept2 = (el) => !!el.closest(KEPT) || !!insideClosedBoundary(el);
+  function blankControl(el) {
+    if (el.localName === "textarea") el.textContent = "";
+    for (const a of ["value", "checked", "data-value"]) el.removeAttribute(a);
+    for (const o of el.querySelectorAll("option[selected]")) o.removeAttribute("selected");
+  }
+  function paintRoot(root, lint) {
+    const diag = new Diagnostics("at-rest", true);
+    if (lint && !lintApp(root, diag)) return;
+    for (const el of root.querySelectorAll("[bind]")) if (!kept2(el) && transientBind(el)) resetControl(el);
+    for (const ta of root.querySelectorAll("textarea[data-value]")) if (!kept2(ta)) rehydrateControlFromAttributes(ta);
+    withCopyKeys(() => runPass({ root, name: "at-rest", diag, _state: null, _stats: null, _passes: 0, _changes: false }, { trigger: "rest" }));
+    for (const panel of root.querySelectorAll("[detail]")) {
+      if (!panel._sapEmptied) continue;
+      for (const el of panel.querySelectorAll("[bind]")) blankControl(el);
+      for (const el of panel.querySelectorAll("[sap-error]")) {
+        if (el.hasAttribute("text")) el.textContent = "";
+        el.removeAttribute("sap-error");
+      }
+    }
+    for (const ta of root.querySelectorAll("textarea[data-value]")) {
+      if (!kept2(ta)) finalizeControlForSave(ta, { value: ta.getAttribute("data-value") });
+    }
+  }
+  function paintAtRest(target) {
+    const roots = target.matches && target.matches("[sap]") ? [target] : [...target.querySelectorAll("[sap]")];
+    for (const root of roots) if (!insideClosedBoundary(root)) paintRoot(root, true);
+    return target;
+  }
+  var restless = /* @__PURE__ */ new Set();
+  var unhook = null;
+  var waiting = null;
+  function transform(clone) {
+    for (const a of restless) if (!a.root.isConnected) restless.delete(a);
+    if (!restless.size) return;
+    if (clone.matches && clone.matches("[sap]")) return void paintRoot(clone, false);
+    const live2 = [...document.querySelectorAll("[sap]")];
+    const copies = [...clone.querySelectorAll("[sap]")];
+    if (live2.length !== copies.length) return void paintAtRest(clone);
+    for (const app of restless) {
+      const copy = copies[live2.indexOf(app.root)];
+      if (copy && !insideClosedBoundary(copy)) paintRoot(copy, false);
+    }
+  }
+  function hook() {
+    if (unhook) return true;
+    const add = capability("addDocumentTransform");
+    if (typeof add !== "function") return false;
+    const off = add(transform, { signal: new AbortController().signal });
+    unhook = typeof off === "function" ? off : () => {
+    };
+    return true;
+  }
+  function hookLater() {
+    if (waiting || typeof document === "undefined") return;
+    const names = [...MODE_CHANGED, ...PLATFORM_READY];
+    const retry = () => {
+      if (hook()) stopWaiting();
+    };
+    waiting = () => names.forEach((n2) => document.removeEventListener(n2, retry));
+    names.forEach((n2) => document.addEventListener(n2, retry));
+  }
+  function stopWaiting() {
+    if (waiting) waiting();
+    waiting = null;
+  }
+  function noteRest(app, isRestless) {
+    if (isRestless) restless.add(app);
+    else restless.delete(app);
+    if (!hook()) hookLater();
+  }
+  function forgetRest() {
+    restless.clear();
+    stopWaiting();
+    if (unhook) unhook();
+    unhook = null;
+  }
+
+  // src/features/rest.js
+  var restFeature = {
+    name: "rest",
+    order: 46,
+    begin(pass) {
+      pass.restless = false;
+    },
+    collect(pass, el, plan) {
+      if (pass.restless || pass.trigger === "rest") return false;
+      if (el._sapTransient) {
+        for (const d of isUseHost(el) ? declsOf(el) : plan.decls || []) {
+          if (d.transient && d.name in el._sapTransient && !sameValue(el._sapTransient[d.name], parseTyped(defaultRaw(d), d.type))) pass.restless = true;
+        }
+      }
+      if (plan.bind != null && !controlAtRest(el) && transientBind(el)) pass.restless = true;
+      return false;
+    },
+    afterPaint(pass) {
+      if (pass.trigger !== "rest") noteRest(pass.app, pass.restless);
+    }
+  };
+
   // src/features/index.js
   function registerFullFeatures() {
-    for (const f of [detailFeature, calcFeature, useFeature, eachFeature, effectFeature, validationFeature, projectionFeature]) registerFeature(f);
+    for (const f of [detailFeature, calcFeature, useFeature, eachFeature, effectFeature, validationFeature, projectionFeature, sourcesFeature, restFeature]) registerFeature(f);
   }
 
   // src/sap.js
@@ -4408,6 +5107,29 @@ ${src}` : `"use strict"; return (${src});`;
       actions.install(doc);
     }
   });
+  Sap.sources = sources;
+  Sap.mounts = mounts;
+  connectSources((app, why) => runtime.schedule(app, why));
+  var prune = runtime.pruneDisconnected;
+  runtime.pruneDisconnected = () => {
+    prune();
+    stopDetached();
+  };
+  var baseConfig = Sap.config;
+  Sap.config = (options = {}) => {
+    if (options.sources) Object.assign(sources, options.sources);
+    if (options.mounts) Object.assign(mounts, options.mounts);
+    return baseConfig(options);
+  };
+  Sap.atRest = paintAtRest;
+  for (const name of ["_reset", "unmount"]) {
+    const base = Sap[name];
+    Sap[name] = () => {
+      stopAll();
+      forgetRest();
+      return base();
+    };
+  }
   var prior = typeof window !== "undefined" ? window.Sap : null;
   if (prior && prior !== Sap && prior.core && typeof prior.unmount === "function") prior.unmount();
   autoMount(mountAll);

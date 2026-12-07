@@ -168,7 +168,9 @@ describe("under a boundary", () => {
     expect(paintsOf($("#closed"))).toBeNull();
     expect(paintsOf($("#b2"))).toEqual(P({ text: true }));
     expect(walked(document)).toEqual(oneByOne(document));
-    expect(walked(document).map(([id]) => id)).toEqual(["core", "core2", "core3", "core4", "b2"]);
+    // A detail= panel paints its own hidden (which record is open is per tab).
+    expect(paintsOf($("[detail]"))).toEqual(P({ attrs: ["hidden"] }));
+    expect(walked(document).map(([id]) => id)).toEqual(["core", "core2", "div", "core3", "core4", "b2"]);
   });
 });
 

@@ -24,6 +24,7 @@ export const effectFeature = {
     for (const def of plan.effects) pass.effects.push({ def, el, ctx });
   },
   afterPaint(pass) {
+    if (pass.trigger === "rest") return;
     for (const e of pass.effects) runEffect(e, pass.app);
   },
 };

@@ -11,16 +11,18 @@
 // scopes started to nest: a scope reads the scopes around it, writes find the nearest holder, and
 // row actions find the row (49 bytes). Raised to 4,150 for named templates (measured 4,117): the
 // core knows a use host is a scope, halts on use with E50, and its mount checks read inside named
-// templates and skip drawn copies.
+// templates and skip drawn copies. Raised to 4,200 for sources (measured 4,170): the core halts on
+// from: and mount: with E50 and knows the E70 to E74 codes (53 bytes; their parsing is registered
+// by the full build).
 
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { gzipSync } = require("node:zlib");
 
 const CORE_0_7_1 = 15762;
-const CEILING = 4150;
+const CEILING = 4200;
 
-test("the core build has grown by no more than 4,150 gzipped bytes over 0.7.1", () => {
+test("the core build has grown by no more than 4,200 gzipped bytes over 0.7.1", () => {
   const size = gzipSync(readFileSync(join(__dirname, "..", "dist", "sap-core.min.js")), { level: 9 }).length;
   expect(size - CORE_0_7_1).toBeGreaterThan(0);
   expect(size - CORE_0_7_1).toBeLessThanOrEqual(CEILING);

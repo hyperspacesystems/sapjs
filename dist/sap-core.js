@@ -135,11 +135,15 @@ var SapCoreBundle = (() => {
     E63: { slug: "template-cycle", behavior: "ERR" },
     E65: { slug: "use-host-content", behavior: "ERR" },
     E66: { slug: "use-on-record", behavior: "ERR" },
+    E70: { slug: "not-a-source", behavior: "ERR" },
+    E71: { slug: "read-only-source", behavior: "ERR" },
+    E72: { slug: "source-field-taken", behavior: "ERR" },
+    E73: { slug: "unknown-mount", behavior: "ERR" },
+    E74: { slug: "source-threw", behavior: "ERR" },
     E52: { slug: "plugin-not-loaded", behavior: "ERR" },
     W03: { slug: "unknown-colon-attribute", behavior: "WARN" },
     W04: { slug: "expression-in-when", behavior: "WARN" },
-    W30: { slug: "nonzero-mount-writes", behavior: "WARN" },
-    W31: { slug: "detail-dialog-saved-open", behavior: "WARN" }
+    W30: { slug: "nonzero-mount-writes", behavior: "WARN" }
   };
   var NATIVE_BOOLEANS = [
     "disabled",
@@ -236,8 +240,10 @@ var SapCoreBundle = (() => {
     return parts.join(" > ");
   }
   var Diagnostics = class {
-    constructor(appName) {
+    // quiet: nothing reaches the console (the copy a save paints reports nothing new).
+    constructor(appName, quiet = false) {
       this.appName = appName;
+      this.quiet = quiet;
       this.errors = [];
       this.warnings = [];
       this.halted = false;
@@ -262,7 +268,7 @@ var SapCoreBundle = (() => {
       if (rec.problem) out.push(`  problem: ${rec.problem}`);
       if (rec.didYouMean) out.push(`  did you mean: ${rec.didYouMean}`);
       if (rec.fix) out.push(`  fix: ${rec.fix}`);
-      (code[0] === "W" ? console.warn : console.error)(out.join("\n"));
+      if (!this.quiet) (code[0] === "W" ? console.warn : console.error)(out.join("\n"));
       return rec;
     }
     error(code, el, info = {}) {
@@ -374,14 +380,16 @@ var SapCoreBundle = (() => {
   var NATIVE_PROPS = { readonly: "readOnly", novalidate: "noValidate" };
   var idSeq = 0;
   var runtimeKeys = /* @__PURE__ */ new WeakMap();
+  var copyKeys = null;
   function keyOf(el, prefix = "sap") {
     const dataId = el.getAttribute("data-id");
     if (dataId) return dataId;
     if (el.id) return el.id;
-    let key = runtimeKeys.get(el);
+    const store = copyKeys ? copyKeys.keys : runtimeKeys;
+    let key = store.get(el);
     if (!key) {
-      key = `${prefix}-${(idSeq++).toString(36)}`;
-      runtimeKeys.set(el, key);
+      key = `${prefix}-${(copyKeys ? copyKeys.seq++ : idSeq++).toString(36)}`;
+      store.set(el, key);
     }
     return key;
   }
@@ -1475,7 +1483,8 @@ ${src}` : `"use strict"; return (${src});`;
     const plans = beginPlans(app.root);
     let pass = null;
     try {
-      withDomMutationPaused(() => {
+      if (opts.trigger === "rest") pass = runPassBody(app, opts);
+      else withDomMutationPaused(() => {
         pass = runPassBody(app, opts);
       });
     } finally {
@@ -1943,12 +1952,14 @@ ${src}` : `"use strict"; return (${src});`;
         if (el.hasAttribute("items") || el.hasAttribute("name")) for (let c = el.content.firstElementChild; c; c = c.nextElementSibling) descend(c);
         return;
       }
-      if (el.hasAttribute("sap-drawn") && el.parentElement.hasAttribute("use")) return;
+      if (drawnCopy(el)) return;
       visit(el);
       if (closedBoundary(el)) return;
       for (let c = el.firstElementChild; c; c = c.nextElementSibling) descend(c);
     }
   }
+  var skips = [(el) => el.hasAttribute("sap-drawn") && !!el.parentElement && el.parentElement.matches("[use],[each]")];
+  var drawnCopy = (el) => skips.some((skip) => skip(el));
   function lintApp(root, diag) {
     let halted = false;
     const halt = (code, el, info) => {
@@ -1956,7 +1967,7 @@ ${src}` : `"use strict"; return (${src});`;
       halted = true;
     };
     const tw = root.ownerDocument.createTreeWalker(root, 5, {
-      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") || n2.hasAttribute("sap-drawn") && n2.parentElement.hasAttribute("use") ? 2 : 3
+      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") || drawnCopy(n2) ? 2 : 3
     });
     const MOUSTACHE = /\{\{.*\}\}/;
     let node;
@@ -2063,13 +2074,6 @@ ${src}` : `"use strict"; return (${src});`;
         halt("E34", el, {
           problem: "transient and persist are opposite: persist forces the live value into the saved bytes, leaking exactly what transient drops",
           fix: "remove one \u2014 transient to keep it out of the file, or persist to save it"
-        });
-      }
-      if (el.tagName === "DIALOG" && el.hasAttribute("detail") && !(el.parentElement && el.parentElement.closest('[clay~="freeze"], [freeze], [save-freeze]'))) {
-        diag.warn("W31", el, {
-          attr: "detail",
-          problem: "a detail dialog writes open when it opens, and that attribute would be saved into the file",
-          fix: 'wrap the dialog in an element with clay="freeze" (not editor-ui, which removes it from the file), and make its key field transient'
         });
       }
       if (el.hasAttribute("item") && !el.hasAttribute("template") && el.parentNode && el.parentNode.nodeType === 1) {
@@ -2334,7 +2338,10 @@ ${src}` : `"use strict"; return (${src});`;
       for (const k in made.api) if (k in Sap2) refuse(`cannot add Sap.${k}: the name is taken`);
       publish(def);
       const feature = { ...made, name, order: def.order, boundary: {} };
-      for (const n2 in def.boundaries) feature.boundary[n2] = made.boundaries[n2];
+      for (const h of ["begin", "collect", "afterIntake", "compute", "reconcile", "afterPaint"]) {
+        if (typeof made[h] === "function") feature[h] = (pass, ...args) => pass.trigger === "rest" ? void 0 : made[h](pass, ...args);
+      }
+      for (const n2 in def.boundaries) feature.boundary[n2] = (pass, ...args) => pass.trigger === "rest" ? void 0 : made.boundaries[n2](pass, ...args);
       for (const h of def.helpers || []) helpers[h] = made.helpers[h];
       for (const k in made.formats) if (!(k in formats)) formats[k] = made.formats[k];
       registerFeature(feature);
@@ -2418,6 +2425,7 @@ ${src}` : `"use strict"; return (${src});`;
       return [...found].filter((n2) => n2 && !installed2.has(n2));
     }
     setPassHost((app, pass) => {
+      if (pass.trigger === "rest") return;
       for (const name of /* @__PURE__ */ new Set([...pass.wanted.keys(), ...pass.waiting, ...listed(app.root)])) {
         if (installed2.has(name)) continue;
         const error = failed.get(name);
@@ -2720,7 +2728,7 @@ ${src}` : `"use strict"; return (${src});`;
 
   // src/core.js
   var FULL_SAPJS = "https://clayjs.com/v1/sap.js";
-  var NEEDS_FULL_PREFIX = /^(calc|set|move|sort):/;
+  var NEEDS_FULL_PREFIX = /^(calc|set|move|sort|from|mount):/;
   var NEEDS_FULL_BARE = /* @__PURE__ */ new Set([
     "each",
     "use",
@@ -2735,9 +2743,10 @@ ${src}` : `"use strict"; return (${src});`;
   function needsFullSapjs(name) {
     return NEEDS_FULL_PREFIX.test(name) || NEEDS_FULL_BARE.has(name);
   }
-  addLintCheck((el, halt) => {
+  addLintCheck((el, halt, claimed) => {
     for (const a of el.attributes) {
       if (!needsFullSapjs(a.name)) continue;
+      claimed(a.name);
       halt("E50", el, {
         attr: a.name,
         expr: a.value,

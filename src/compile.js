@@ -115,6 +115,9 @@ export function runWith(entry, state, item, el, root) {
   return entry.fn(state, item, el, root, formats, num, sum, count, avg, min, max, plural, days);
 }
 
+// The helper names and values plugins added, for an expression compiled elsewhere.
+export const helperScope = () => [helperNames, helperValues];
+
 export function clearCompileCache() {
   cache.clear();
 }

@@ -22,6 +22,24 @@ function resolvePathValue(path, ctx) {
   return o === undefined ? walk(ctx.root) : o;
 }
 
+// A closed panel still holds the last record it showed. The copy a save paints shows
+// an empty record instead, so the file never keeps a hidden copy of a record.
+function emptyAtRest(pass, el, parentObj, ctx) {
+  if (pass.trigger !== "rest") {
+    // The live panel keeps that record's paint, so a save paints the copy empty.
+    if (el._sapDetailHeld) pass.restless = true;
+    return;
+  }
+  // Rows drawn from the last record's lists go too: with an empty record their each=
+  // finds no list and would keep them.
+  for (const row of el.querySelectorAll("[each] > [sap-drawn]")) row.remove();
+  el._sapEmptied = true;
+  const blank = {};
+  const dctx = { root: ctx.root, state: parentObj, item: blank, ownerEl: el, projection: true };
+  pass.collectEl(el, planOf(el), dctx);
+  pass.walkScope(el, blank, dctx);
+}
+
 function resolveDetail(pass, el, parentObj, ctx) {
   el._sapScope = parentObj;
   const spec = el.getAttribute("detail") || "";
@@ -44,9 +62,14 @@ function resolveDetail(pass, el, parentObj, ctx) {
     ? arr.find((r) => r && typeof r === "object" && r.$el && String(r.$key) === String(keyVal))
     : null;
   el._sapDetailRow = row ? row.$el : null;
+  if (row) el._sapDetailHeld = true;
   // The panel walks with the row as its scope and may write onto it, so the shown row is read fresh next pass.
   if (row) forgetRow(row.$el);
-  if (el.tagName === "DIALOG") {
+  if (el.tagName === "DIALOG" && pass.trigger === "rest") {
+    // A dialog is never saved open.
+    el.removeAttribute("open");
+    if (!row) return emptyAtRest(pass, el, parentObj, ctx);
+  } else if (el.tagName === "DIALOG") {
     // A dialog found closed while the key it was opened for still matches was
     // dismissed by the user; it stays closed until the key changes.
     const k = row ? String(row.$key) : null;
@@ -60,7 +83,7 @@ function resolveDetail(pass, el, parentObj, ctx) {
         el._sapEngineClose = true;
         el.close();
       }
-      return;
+      return emptyAtRest(pass, el, parentObj, ctx);
     }
     if (el.open) {
       el._sapOpenedFor = k;
@@ -76,7 +99,7 @@ function resolveDetail(pass, el, parentObj, ctx) {
   } else {
     if (!row) {
       if (!el.hidden) el.hidden = true;
-      return;
+      return emptyAtRest(pass, el, parentObj, ctx);
     }
     if (el.hidden) el.hidden = false;
   }

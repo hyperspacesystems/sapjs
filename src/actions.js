@@ -7,6 +7,7 @@ import {
   nearestScopeEl, nearestItemEl, isInsideDetail, ownedBind, rowsOf,
   resolveListEl, walkOwned, parseStateDecl, nearestViewRow, isComposer, ownsField,
   writeDeclared, writeTransient, nearestPlainScope,
+ transientBind,
 } from "./dom.js";
 import { carrierFor } from "./carrier.js";
 import { mayWriteRecord, modeSession, platformConsent } from "./platform.js";
@@ -276,10 +277,10 @@ export function createActions(runtime, accessor) {
   function routeInput(t, appRec) {
     const composer = t.hasAttribute("bind") && isComposer(t);
     // A bind inside a use host's drawn insides writes to the field it shows.
-    if (!composer && t._sapViewBind === "host" && t.hasAttribute("bind")) {
+    if (!composer && (t._sapViewBind === "host" || t._sapViewBind === "from") && t.hasAttribute("bind")) {
       const proxy = Sap(t);
       if (proxy) proxy[t.getAttribute("bind")] = carrierFor(t).read();
-      carrierFor(t).mirror();
+      if (t._sapViewBind === "host" && !transientBind(t)) carrierFor(t).mirror();
       return true;
     }
     if (!composer && t.hasAttribute("bind") && nearestViewRow(t)) {

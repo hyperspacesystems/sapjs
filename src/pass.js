@@ -76,7 +76,9 @@ export function runPass(app, opts = {}) {
   // No-op standalone with no hub/observer present. See mutation-bridge.js.
   let pass = null;
   try {
-    withDomMutationPaused(() => { pass = runPassBody(app, opts); });
+    // A copy for a save is not on the page: pausing would only stop the page's own hub.
+    if (opts.trigger === "rest") pass = runPassBody(app, opts);
+    else withDomMutationPaused(() => { pass = runPassBody(app, opts); });
   } finally {
     app._inPass = false;
     endPlans(plans);

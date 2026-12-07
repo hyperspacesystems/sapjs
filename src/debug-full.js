@@ -16,7 +16,8 @@ function exprSources(root) {
       if (
         n.startsWith("calc:") || n === "text" || n.startsWith("text:") || n === "show" ||
         n.startsWith("attr:") || n.startsWith("class:") || n.startsWith("css:") ||
-        n === "effect" || n === "invalid" || n.startsWith("set:") || n === "detail"
+        n === "effect" || n === "invalid" || n.startsWith("set:") || n === "detail" ||
+        n.startsWith("from:") || n.startsWith("mount:")
       ) out.push({ el, attr: n, src: a.value });
     }
   };

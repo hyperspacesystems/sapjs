@@ -63,12 +63,18 @@ function walkAll(root, visit) {
       return;
     }
     // A drawn copy is checked through its template, and drawn again from it.
-    if (el.hasAttribute("sap-drawn") && el.parentElement.hasAttribute("use")) return;
+    if (drawnCopy(el)) return;
     visit(el);
     if (closedBoundary(el)) return;
     for (let c = el.firstElementChild; c; c = c.nextElementSibling) descend(c);
   }
 }
+
+// Subtrees lint never reads: a copy the engine drew from a template (in a use host or a
+// row of each), and what the full build adds (what a mount: handler draws).
+const skips = [(el) => el.hasAttribute("sap-drawn") && !!el.parentElement && el.parentElement.matches("[use],[each]")];
+const drawnCopy = (el) => skips.some((skip) => skip(el));
+export const addLintSkip = (skip) => skips.push(skip);
 
 export function lintApp(root, diag) {
   let halted = false;
@@ -83,7 +89,7 @@ export function lintApp(root, diag) {
   // plugin boundary, a bound element (what a person typed into a record is content),
   // and a sap-ignore subtree.
   const tw = root.ownerDocument.createTreeWalker(root, 0x5 /* NodeFilter.SHOW_ELEMENT | SHOW_TEXT */, {
-    acceptNode: (n) => (n.nodeType === 3 ? 1 : closedBoundary(n) || n.hasAttribute("bind") || n.hasAttribute("sap-ignore") || (n.hasAttribute("sap-drawn") && n.parentElement.hasAttribute("use")) ? 2 : 3),
+    acceptNode: (n) => (n.nodeType === 3 ? 1 : closedBoundary(n) || n.hasAttribute("bind") || n.hasAttribute("sap-ignore") || drawnCopy(n) ? 2 : 3),
   });
   const MOUSTACHE = /\{\{.*\}\}/;
   let node;
@@ -225,18 +231,6 @@ export function lintApp(root, diag) {
       halt("E34", el, {
         problem: "transient and persist are opposite: persist forces the live value into the saved bytes, leaking exactly what transient drops",
         fix: "remove one — transient to keep it out of the file, or persist to save it",
-      });
-    }
-
-    // showModal() writes open; only a freeze ancestor keeps the dialog in the file
-    // while saving it as it first appeared (no open). editor-ui and no-save would
-    // delete the dialog from the file, and freeze on the dialog itself saves open.
-    if (el.tagName === "DIALOG" && el.hasAttribute("detail") &&
-        !(el.parentElement && el.parentElement.closest('[clay~="freeze"], [freeze], [save-freeze]'))) {
-      diag.warn("W31", el, {
-        attr: "detail",
-        problem: "a detail dialog writes open when it opens, and that attribute would be saved into the file",
-        fix: 'wrap the dialog in an element with clay="freeze" (not editor-ui, which removes it from the file), and make its key field transient',
       });
     }
 

@@ -36,6 +36,8 @@ export function fingerprint(pass, tmpl) {
     } else if (n.nodeType === 3) add("#" + n.data);
     else if (n.nodeType === 8) add("!" + n.data);
   };
+  // A row template's state= gives each row its fields, so it is part of what was drawn.
+  if (tmpl.hasAttribute("state")) add("state=" + tmpl.getAttribute("state"));
   if (tmpl.content.firstElementChild) walk(tmpl.content.firstElementChild);
   const fp = (h >>> 0).toString(36);
   seen.set(tmpl, fp);

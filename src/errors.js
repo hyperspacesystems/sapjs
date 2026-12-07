@@ -36,11 +36,15 @@ export const REGISTRY = {
   E63: { slug: "template-cycle", behavior: "ERR" },
   E65: { slug: "use-host-content", behavior: "ERR" },
   E66: { slug: "use-on-record", behavior: "ERR" },
+  E70: { slug: "not-a-source", behavior: "ERR" },
+  E71: { slug: "read-only-source", behavior: "ERR" },
+  E72: { slug: "source-field-taken", behavior: "ERR" },
+  E73: { slug: "unknown-mount", behavior: "ERR" },
+  E74: { slug: "source-threw", behavior: "ERR" },
   E52: { slug: "plugin-not-loaded", behavior: "ERR" },
   W03: { slug: "unknown-colon-attribute", behavior: "WARN" },
   W04: { slug: "expression-in-when", behavior: "WARN" },
   W30: { slug: "nonzero-mount-writes", behavior: "WARN" },
-  W31: { slug: "detail-dialog-saved-open", behavior: "WARN" },
 };
 
 export const NATIVE_BOOLEANS = [
@@ -101,8 +105,10 @@ export class HaltError extends Error {
 
 // Per-app diagnostics collector.
 export class Diagnostics {
-  constructor(appName) {
+  // quiet: nothing reaches the console (the copy a save paints reports nothing new).
+  constructor(appName, quiet = false) {
     this.appName = appName;
+    this.quiet = quiet;
     this.errors = [];
     this.warnings = [];
     this.halted = false;
@@ -128,7 +134,7 @@ export class Diagnostics {
     if (rec.problem) out.push(`  problem: ${rec.problem}`);
     if (rec.didYouMean) out.push(`  did you mean: ${rec.didYouMean}`);
     if (rec.fix) out.push(`  fix: ${rec.fix}`);
-    (code[0] === "W" ? console.warn : console.error)(out.join("\n"));
+    if (!this.quiet) (code[0] === "W" ? console.warn : console.error)(out.join("\n"));
     return rec;
   }
 

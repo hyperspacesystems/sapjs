@@ -8,6 +8,14 @@ const NATIVE_PROPS = { readonly: "readOnly", novalidate: "noValidate" };
 
 let idSeq = 0;
 const runtimeKeys = new WeakMap();
+// While a copy is painted for a save: keys counted from zero for that copy alone, as a
+// fresh open counts them, so every save writes the same keys.
+let copyKeys = null;
+export function withCopyKeys(fn) {
+  const outer = copyKeys;
+  copyKeys = { seq: 0, keys: new WeakMap() };
+  try { return fn(); } finally { copyKeys = outer; }
+}
 
 // A row's identity, read without writing: data-id, then id, then a key that lives
 // only in this tab. Mount must never stamp attributes onto saved records.
@@ -15,10 +23,11 @@ export function keyOf(el, prefix = "sap") {
   const dataId = el.getAttribute("data-id");
   if (dataId) return dataId;
   if (el.id) return el.id;
-  let key = runtimeKeys.get(el);
+  const store = copyKeys ? copyKeys.keys : runtimeKeys;
+  let key = store.get(el);
   if (!key) {
-    key = `${prefix}-${(idSeq++).toString(36)}`;
-    runtimeKeys.set(el, key);
+    key = `${prefix}-${(copyKeys ? copyKeys.seq++ : idSeq++).toString(36)}`;
+    store.set(el, key);
   }
   return key;
 }
@@ -39,15 +48,22 @@ export function isUseHost(el) {
 }
 
 // The <template name> a use host draws: the app's own, else one outside every app.
+// Searched in the tree the host is in (a copy of the page being saved is a tree of its
+// own), then in the document for one outside every app.
 function templateFor(host) {
   const name = host.getAttribute("use");
   const app = host.closest("[sap]");
   let shared = null;
-  for (const t of host.ownerDocument.querySelectorAll("template[name]")) {
-    if (t.getAttribute("name") !== name) continue;
-    const owner = t.parentElement && t.parentElement.closest("[sap]");
-    if (owner === app) return t;
-    if (!owner && !shared) shared = t;
+  const top = host.getRootNode();
+  for (const scope of top === host.ownerDocument ? [top] : [top, host.ownerDocument]) {
+    if (!scope.querySelectorAll) continue;
+    for (const t of scope.querySelectorAll("template[name]")) {
+      if (t.getAttribute("name") !== name) continue;
+      const owner = t.parentElement && t.parentElement.closest("[sap]");
+      if (owner === app) return t;
+      if (!owner && !shared) shared = t;
+    }
+    if (shared) return shared;
   }
   return shared;
 }
@@ -155,14 +171,35 @@ export function ownedItems(scopeEl, name) {
 // state= declaration on the record element itself.
 export function ownsField(rowEl, field) {
   if (!rowEl || rowEl.nodeType !== 1 || !rowEl.hasAttribute("item")) return false;
-  if (ownedBind(rowEl, field) || ownedItems(rowEl, field)) return true;
+  if (ownedBind(rowEl, field) || ownedItems(rowEl, field) || rowEl.hasAttribute("from:" + field)) return true;
   return parseStateDecl(rowEl.getAttribute("state") || "").some((d) => d.name === field);
 }
 
 // The [item] element an each= row's data came from, when the row stands for a record.
-export function recordElOf(item) {
+// near: an element of the app; the record must be in the same tree (a copy of the page
+// is never on the page). Without it, the record must be on the page.
+export function recordElOf(item, near = null) {
   const el = item && item.$el;
-  return el && el.nodeType === 1 && el.isConnected && el.hasAttribute("item") ? el : null;
+  if (!el || el.nodeType !== 1 || !el.hasAttribute("item")) return null;
+  return (near ? el.getRootNode() === near.getRootNode() : el.isConnected) ? el : null;
+}
+
+const FORM_CONTROL = /^(input|select|textarea)$/;
+
+// A bound control that holds per-tab state: marked transient itself, bound to a field a
+// scope above declares transient, or a form control no scope declares and nothing saves
+// (no persist). A record's own fields are never per-tab.
+export function transientBind(el) {
+  if (el.hasAttribute("transient")) return true;
+  const field = el.getAttribute("bind");
+  for (let cur = el.parentElement; cur; cur = cur.parentElement) {
+    const d = declsOf(cur).find((x) => x.name === field);
+    if (d) return d.transient;
+    if (cur.hasAttribute("item") || cur.hasAttribute("detail")) return false;
+    if (cur.hasAttribute("sap-drawn") && cur.parentElement && cur.parentElement.hasAttribute("each")) return false;
+    if (cur.hasAttribute("sap")) break;
+  }
+  return FORM_CONTROL.test(el.localName) && !el.hasAttribute("persist");
 }
 
 // A control that composes a new row; never a projection of an existing one.

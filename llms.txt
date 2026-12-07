@@ -630,8 +630,12 @@ a sorted, filtered or grouped copy of those records, without changing them:
 - Controls inside a `<form trigger-add>` in a row are a composer: they are never painted
   from the record, so a half-typed entry survives every pass.
 - `calc:` inside rows is not evaluated; compute on the record, or in the `each` expression.
-- Rows carry `clay="editor-ui"` and `data-key`, so clayjs keeps them out of saves and live
-  sync, and they never count as mount writes.
+- Rows are saved in the file with `data-key` and `sap-drawn` (a template fingerprint), so
+  the file shows the list before any script runs. A fresh open takes the saved rows back
+  by key with no second copy and no writes at mount, and draws a row again when its
+  template changed. clayjs treats rows like paints: comparisons, undo and merges leave
+  them out, and each tab draws them again from the records. Keep `clay="editor-ui"` for
+  controls a script adds at runtime, such as toolbars and menus.
 - A missing or duplicate key (`E41`), a non-array (`E40`) or a bad template (`E42`) is
   reported, and the list keeps its last good rows.
 - After a pass that changed any row, the app root fires `sap:views-updated` (bubbles).
@@ -666,23 +670,22 @@ The list path walks through nested lists: `detail="lists.cards by state.open"` f
 card among every list's cards. On a `<dialog>`, `detail=` opens it with `showModal()` when
 a row matches and closes it when none does, and a user close (Esc, a `method="dialog"`
 button) clears a plain `state.NAME` key; with any other key the dialog stays closed until
-the key changes. Two rules keep it out of the saved file:
+the key changes. Two rules apply when saving:
 
-- Opening writes an `open` attribute. Wrap the dialog in an element with `clay="freeze"`,
-  which saves the dialog as it first appeared. Not `clay="editor-ui"`: that removes the
-  dialog from the file. Without a freeze wrapper sapjs warns `W31`.
+- Put no wrapper around a `<dialog detail>` or `detail=` panel. On a save, full sapjs
+  writes the dialog closed and paints the closed panel with an empty record on the copy
+  being saved, without changing the open tab. Do not add `clay="freeze"` or
+  `clay="editor-ui"`, and there is no `W31` warning.
 - Declare the key `:transient`. Which card is open is per tab: a saved key would reopen
   the dialog for every visitor, and live sync would open it in every peer's tab.
 
 ```html
 <main sap state="open:transient">
   …
-  <div clay="freeze">
-    <dialog detail="lists.cards by state.open">
-      <input bind="title">
-      <form method="dialog"><button>Close</button></form>
-    </dialog>
-  </div>
+  <dialog detail="lists.cards by state.open">
+    <input bind="title">
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
 </main>
 ```
 
@@ -750,6 +753,122 @@ and `use="NAME"` on a host element draws a copy of that root inside the host.
   `E50`.
 - Not in this version: passing a value from outside other than as an attribute on the
   host, and slots that place author content inside a host.
+
+## Sources and mounts
+
+`from:FIELD="SOURCE"` gives a scope a field whose value comes from a source, and
+`mount:NAME="INPUT"` runs a handler on an element while that element is on the page and
+shown.
+
+```html
+<main sap state="q:transient" from:tab="url('tab', 'all')"
+      from:people="json(state.q ? '/api/people?q=' + encodeURIComponent(state.q) : null, [], { debounce: 200 })">
+  <input type="search" bind="q" transient>
+  <p show="state.people.waiting" hidden>Searching</p>
+  <p show="state.people.error" hidden text="state.people.error"></p>
+  <ul each="state.people.data" key="item.id">
+    <template><li text="item.name"></li></template>
+  </ul>
+  <canvas mount:chart="state.people.data.map((p) => p.score)"></canvas>
+</main>
+
+<script>
+  Sap.mounts.chart = (el, scores) => {
+    const chart = makeChart(el, scores);
+    return { update: (next) => chart.setData(next), destroy: () => chart.remove() };
+  };
+</script>
+```
+
+- `from:FIELD="SOURCE"` goes on a scope: the app root, a `scope`, a saved row, a row of
+  `each` whose `<template>` root has `scope`, or a `use` host. It gives that scope a
+  field whose value comes from a source. The field is never saved in the file.
+- Every part of the page reads the same value in one pass: calcs, `each=` lists, rows,
+  widgets and paints.
+- `url(key, default)` reads and writes the address bar: `url('q', '')` is `?q=`,
+  `url('#tab', 'all')` is `#tab=` in the hash, and `url('#', '')` is the whole hash.
+  Writing replaces the address. Passing `{ history: "push" }` as a third argument adds a
+  history entry instead. Setting the field back to its default removes the key.
+- `storage(key, default)` reads and writes `localStorage`, or `sessionStorage` with
+  `{ session: true }`. A default that is not a string makes the value JSON. Another tab's
+  change arrives too, and when storage is blocked the value lasts for this tab.
+- `now(ms)` is the time in milliseconds, updated every `ms` milliseconds (default `1000`).
+- `json(url, initial, options)` fetches JSON and gives `{ data, waiting, error }`. `null`
+  or `""` as the address means no request (`data` is `initial`, `waiting` is `false`).
+  Options are `debounce` (milliseconds), `method`, `headers` and `body`.
+- `task(input, (input, signal) => promise, initial, options)` does the same for any async
+  function, where `signal` is an `AbortSignal`. It runs when `input` is not `null`,
+  `undefined`, `false` or `""`.
+- When a source's arguments change (`json(state.q ? '/api?q=' + state.q : null, [])`),
+  the old source stops, any running request is aborted, and an answer that arrives late
+  from it is dropped. `waiting` is `true` as soon as the new request is set up.
+- A source runs while its element is on the page and shown: no `hidden` on it or on an
+  element around it, and not inside a closed `<dialog>`. It stops when the element is
+  hidden or leaves the page, and starts again when it is shown.
+- `set:`, `bind` and `Sap(el).FIELD = value` write a field from `url` or `storage`. A
+  `bind` on such a field shows the source's value and writes back to it. Mark the control
+  `transient`. `now`, `json` and `task` cannot be written, and a write reports `E71`.
+- Custom sources: `Sap.sources.NAME = (...args) => ({ initial, rest, start(push), set })`
+  or `Sap.config({ sources: { NAME } })`. `initial` is the first value. `rest` is
+  optional and sets the value a save writes for the field; without `rest`, a save writes
+  `initial`. `start(push)` begins the work, calls `push(value)` with each new value, and
+  returns a function that stops it. `set(value)` is optional and makes the field writable.
+- `mount:NAME="INPUT"` on any element runs `Sap.mounts.NAME(el, input)` once the element
+  is on the page and shown (`mount:NAME` with no value passes `undefined`). Use it for a
+  chart, a map or an editor. When the input changes (compared by value, so a new array
+  with the same items is no change), sapjs calls `handle.update(input)` on what the
+  handler returned, or, when the handler returned a function, calls that function and
+  runs the handler again. When the element is hidden or leaves the page, sapjs calls
+  `handle.destroy()` or the returned function.
+- What a `mount:` handler draws inside its element is treated like what a paint writes:
+  clayjs leaves it out of comparisons, undo and merges.
+- `effect=` stays for one line side effects with no cleanup.
+- Errors, none of which halts the app: `E70` `from:` is not a source, or sits on an
+  element that is not a scope. `E71` is a write to a source that cannot be written. `E72`
+  means the field is also declared on the same scope (`state=` or `calc:`). `E73` means
+  `Sap.mounts` has no handler with that name, and the element is left as it is. `E74`
+  means a source or handler threw, and the last good value is kept.
+- `from:` and `mount:` are full sapjs. In the sapjs core that clayjs loads by itself,
+  they halt with `E50`.
+
+## Saving at rest
+
+When clayjs saves a page, full sapjs paints the copy of the page being saved as a fresh
+open would show it, without changing the open tab. Agents writing sapjs files must not add
+`clay="freeze"` for per tab state, per tab paints, `<dialog detail>` or `detail=` panels.
+
+- On the copy being saved, every `transient` field is at its default, every unsaved
+  control matches its attributes (empty when it has none), every `from:` field is at its
+  source's rest value (`url()` and `storage()` at their default; the other built in
+  sources at their first value), every closed `detail=` panel is painted with an empty
+  record, and every `detail` dialog is closed.
+- What one tab happens to show never reaches the file: an open accordion, a filter or
+  sort, a search, or the open record. Warning `W31` is gone: `<dialog detail>` and
+  `detail=` panels need no wrapper.
+- A `show=` on saved records that reads a `transient` field (a filter) is saved as a
+  fresh open shows it, so it no longer writes the saving tab's filter into the file.
+  Filtering in an `each=` view is still the usual way for a list the person does not drag.
+- `effect=` and `mount:` handlers do not run on the copy being saved: what they drew is
+  saved as the saving tab shows it, and clayjs treats it like any other paint. Put values
+  that differ per tab, such as today's date, the locale or the address, in a source
+  (`from:today="now(60000)"`, `url()`) and a `text=` paint; the file then holds what a
+  fresh open would paint (for `now()`, the time of the save).
+- When the open tab shows nothing a fresh open would not, the save skips this pass, so a
+  tab at rest pays nothing for it.
+- A host that saves without clayjs calls `Sap.atRest(copy)` on a copy of the page (an
+  element or a whole `document` clone) before writing it. It paints the copy in place and
+  returns it. Never call `Sap.atRest` on the live page.
+- The sapjs core that clayjs loads by itself does not paint saves at rest. Load full sapjs
+  (the `sap.js` tag) when the page needs saves at rest.
+- A custom source may return `rest`, the value a save writes for its field. Without
+  `rest`, a save writes `initial`.
+- Rows of `each=` are saved in the file with `data-key` and `sap-drawn` (a fingerprint of
+  its template), so the file shows the list before any script runs. A fresh open takes
+  the saved rows back by key with no second copy and no writes at mount, and draws a row
+  again when its template changed. clayjs treats rows like paints: they are left out of
+  comparisons, undo and merges, and each tab draws them again from the records. Use
+  `clay="editor-ui"` only for controls a script adds at runtime, such as toolbars and
+  menus.
 
 ## Persistence: what survives a save
 
@@ -865,6 +984,7 @@ in the box but never reaches the state tree.
 | `Sap.why(el, field?)` | log how a field resolves: attributes, scope snapshot, serialization note |
 | `Sap.debug(true)` | log a header for every pass with the trigger and the write count |
 | `Sap.doctor()` | full-page audit, returns an array of findings |
+| `Sap.atRest(copy)` | paint an element or `document` clone at rest in place and return it, for hosts saving without clayjs; never call on the live page |
 | `Sap.version` | the engine version string |
 | `Sap.serializeControlToAttributes(el)` | mirror one control's live state into attributes, live and cursor-safe |
 | `Sap.finalizeControlForSave(target, source?)` | mirror for a save, resolving a textarea's `data-value` into `textContent` |
@@ -975,10 +1095,14 @@ code degrades per element, and the rest of the app keeps running.
 | `E63` | a template draws itself through `use` hosts, or `each` with `use` nests deeper than 100 levels | no |
 | `E65` | a `use` host holds content of its own, which the template would draw over | no |
 | `E66` | `use` on a saved row, a saved list, a `detail=` panel, the app root, or an element that cannot hold a drawn copy such as `<input>`, `<textarea>` or `<img>`; put it on an element inside, or on a `<div>` or `<span>` | no |
+| `E70` | `from:` is not a source, or sits on an element that is not a scope | no |
+| `E71` | write to a source that cannot be written (`now`, `json`, `task`, or a custom source without `set`) | no |
+| `E72` | a `from:` field is also declared on the same scope with `state=` or `calc:` | no |
+| `E73` | `mount:` names a handler that does not exist on `Sap.mounts`; the element is left as it is | no |
+| `E74` | a source or `mount:` handler threw; the last good value is kept | no |
 | `W03` | an unknown `prefix:` attribute, or a bare attribute close to a real one, with a did-you-mean | no |
 | `W04` | a JavaScript expression given to `show-when:` or its family | no |
 | `W30` | the app painted at mount, so the saved file was out of sync with its own state. It counts paints only: `effect` writes and the defaults materialized for visibility verbs are not included | no |
-| `W31` | a `<dialog detail>` outside an unsaved region, so its `open` attribute would be saved | no |
 
 ## Hyperclay and clayjs integration
 
