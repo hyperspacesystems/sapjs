@@ -275,6 +275,13 @@ export function createActions(runtime, accessor) {
   // to the record it shows instead of scheduling a pass of its own.
   function routeInput(t, appRec) {
     const composer = t.hasAttribute("bind") && isComposer(t);
+    // A bind inside a use host's drawn insides writes to the field it shows.
+    if (!composer && t._sapViewBind === "host" && t.hasAttribute("bind")) {
+      const proxy = Sap(t);
+      if (proxy) proxy[t.getAttribute("bind")] = carrierFor(t).read();
+      carrierFor(t).mirror();
+      return true;
+    }
     if (!composer && t.hasAttribute("bind") && nearestViewRow(t)) {
       const own = nearestPlainScope(t);
       if (own && !own._sapEachRow) return false; // a scope inside the row owns its binds

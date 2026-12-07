@@ -129,6 +129,12 @@ var SapCoreBundle = (() => {
     E42: { slug: "each-template", behavior: "ERR" },
     E43: { slug: "bind-in-each-row", behavior: "ERR" },
     E50: { slug: "needs-full-sapjs", behavior: "HALT" },
+    E60: { slug: "unknown-template", behavior: "ERR" },
+    E61: { slug: "bad-template", behavior: "ERR" },
+    E62: { slug: "duplicate-template", behavior: "ERR" },
+    E63: { slug: "template-cycle", behavior: "ERR" },
+    E65: { slug: "use-host-content", behavior: "ERR" },
+    E66: { slug: "use-on-record", behavior: "ERR" },
     E52: { slug: "plugin-not-loaded", behavior: "ERR" },
     W03: { slug: "unknown-colon-attribute", behavior: "WARN" },
     W04: { slug: "expression-in-when", behavior: "WARN" },
@@ -304,7 +310,7 @@ var SapCoreBundle = (() => {
   }
 
   // src/registry.js
-  var OWN = ["sap", "item", "scope", "items", "detail", "each"];
+  var OWN = ["sap", "item", "scope", "items", "detail", "each", "use"];
   var boundaries = /* @__PURE__ */ new Map();
   var directives = /* @__PURE__ */ new Map();
   var selector = "";
@@ -378,6 +384,9 @@ var SapCoreBundle = (() => {
       runtimeKeys.set(el, key);
     }
     return key;
+  }
+  function isUseHost(el) {
+    return el.hasAttribute("use") && !el.hasAttribute("each") && !el.hasAttribute("item") && !el.hasAttribute("items") && !el.hasAttribute("detail") && !el.hasAttribute("sap");
   }
   function rowsOf(listEl) {
     const rows2 = [];
@@ -706,7 +715,8 @@ ${src}` : `"use strict"; return (${src});`;
       waits: null,
       wants: null,
       ext: false,
-      impure: false
+      impure: false,
+      use: null
     };
     for (const attr of el.attributes) {
       const name = attr.name;
@@ -737,6 +747,9 @@ ${src}` : `"use strict"; return (${src});`;
           case "detail":
             plan.detail = true;
             plan.waits = waitsFor(val) || plan.waits;
+            break;
+          case "use":
+            plan.use = val;
             break;
           case "each":
             plan.each = true;
@@ -801,7 +814,7 @@ ${src}` : `"use strict"; return (${src});`;
       }
     }
     const pluginBoundary = boundaryOf(el);
-    plan.boundary = plan.scope ? "scope" : plan.items ? "items" : plan.detail ? "detail" : plan.each ? "each" : pluginBoundary ? pluginBoundary.name : null;
+    plan.boundary = plan.use != null && isUseHost(el) ? "use" : plan.scope ? "scope" : plan.items ? "items" : plan.detail ? "detail" : plan.each ? "each" : pluginBoundary ? pluginBoundary.name : null;
     if (pluginBoundary && !pluginBoundary.installed) (plan.wants ||= []).push(pluginBoundary.plugin);
     return isEmpty(plan) ? emptyPlan() : plan;
   }
@@ -843,13 +856,14 @@ ${src}` : `"use strict"; return (${src});`;
         waits: null,
         wants: null,
         ext: false,
-        impure: false
+        impure: false,
+        use: null
       });
     }
     return empty;
   }
   function isEmpty(plan) {
-    return !plan.inert && !plan.item && plan.boundary === null && plan.bind === null && !plan.transient && !plan.decls && !plan.calcs && !plan.paints && !plan.effects && !plan.invalids && !plan.wants && !plan.ext;
+    return !plan.inert && !plan.item && plan.boundary === null && plan.bind === null && !plan.transient && !plan.decls && !plan.calcs && !plan.paints && !plan.effects && !plan.invalids && !plan.wants && !plan.ext && plan.use === null;
   }
 
   // src/read-cache.js
@@ -1588,7 +1602,7 @@ ${src}` : `"use strict"; return (${src});`;
         }
         return;
       }
-      if (!ctx.projection && (!ctx.view || ctx.owner) && plan.bind != null) readBindInto(el, plan, ctx);
+      if (!ctx.projection && !ctx.drawn && (!ctx.view || ctx.owner) && plan.bind != null) readBindInto(el, plan, ctx);
       collectEl(el, plan, ctx);
       for (let c = el.firstElementChild; c; c = c.nextElementSibling) visitOwned(c, scopeObj, ctx);
     }
@@ -1685,7 +1699,9 @@ ${src}` : `"use strict"; return (${src});`;
       full: changes === null,
       trigger: opts.cause || opts.trigger || "refresh",
       waiting,
-      wanted
+      wanted,
+      draws: 0,
+      viewDraws: 0
     };
     for (const f of features) if (f.begin) f.begin(pass);
     const reads = opts.cacheReads === false ? null : beginReads(root);
@@ -1707,8 +1723,8 @@ ${src}` : `"use strict"; return (${src});`;
     for (const f of features) if (f.compute) f.compute(pass);
     let viewChanges = 0;
     for (const f of features) if (f.reconcile) viewChanges += f.reconcile(pass);
-    let writes = 0;
-    let viewWrites = viewChanges;
+    let writes = pass.draws;
+    let viewWrites = viewChanges + pass.viewDraws;
     for (const p of paints) {
       const n2 = paintOne(p, app);
       if (p.ctx.view) viewWrites += n2;
@@ -1875,6 +1891,8 @@ ${src}` : `"use strict"; return (${src});`;
     "show",
     "effect",
     "invalid",
+    "use",
+    "sap-drawn",
     "detail",
     "state",
     "transient",
@@ -1909,15 +1927,23 @@ ${src}` : `"use strict"; return (${src});`;
   function isBound(el) {
     return el.hasAttribute("bind");
   }
+  function sharedTemplates(root) {
+    const top = root.getRootNode();
+    if (!top.querySelectorAll) return [];
+    return [...top.querySelectorAll("template[name]")].filter((t) => !t.parentElement || !t.parentElement.closest("[sap]"));
+  }
   function walkAll(root, visit) {
     visit(root);
     for (let child = root.firstElementChild; child; child = child.nextElementSibling) descend(child);
+    for (const t of sharedTemplates(root)) descend(t);
     function descend(el) {
       if (el.hasAttribute("sap-ignore")) return;
       if (el.tagName === "TEMPLATE") {
-        if (el.hasAttribute("items")) for (let c = el.content.firstElementChild; c; c = c.nextElementSibling) descend(c);
+        if (el.hasAttribute("name")) visit(el);
+        if (el.hasAttribute("items") || el.hasAttribute("name")) for (let c = el.content.firstElementChild; c; c = c.nextElementSibling) descend(c);
         return;
       }
+      if (el.hasAttribute("sap-drawn") && el.parentElement.hasAttribute("use")) return;
       visit(el);
       if (closedBoundary(el)) return;
       for (let c = el.firstElementChild; c; c = c.nextElementSibling) descend(c);
@@ -1930,17 +1956,17 @@ ${src}` : `"use strict"; return (${src});`;
       halted = true;
     };
     const tw = root.ownerDocument.createTreeWalker(root, 5, {
-      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") ? 2 : 3
+      acceptNode: (n2) => n2.nodeType === 3 ? 1 : closedBoundary(n2) || n2.hasAttribute("bind") || n2.hasAttribute("sap-ignore") || n2.hasAttribute("sap-drawn") && n2.parentElement.hasAttribute("use") ? 2 : 3
     });
+    const MOUSTACHE = /\{\{.*\}\}/;
     let node;
-    while (node = tw.nextNode()) {
-      if (/\{\{.*\}\}/.test(node.nodeValue || "")) {
-        halt("E02", node.parentElement || root, {
-          problem: "moustaches in text content are not a Sap feature",
-          fix: 'move the expression onto the element: text="state.x"'
-        });
-        break;
-      }
+    while ((node = tw.nextNode()) && !MOUSTACHE.test(node.nodeValue || "")) ;
+    const at = node ? node.parentElement || root : [...root.querySelectorAll("template[name]"), ...sharedTemplates(root)].find((t) => MOUSTACHE.test(t.innerHTML));
+    if (at) {
+      halt("E02", at, {
+        problem: "moustaches in text content are not a Sap feature",
+        fix: 'move the expression onto the element: text="state.x"'
+      });
     }
     walkAll(root, (el) => {
       const claimed = /* @__PURE__ */ new Set();
@@ -2697,6 +2723,7 @@ ${src}` : `"use strict"; return (${src});`;
   var NEEDS_FULL_PREFIX = /^(calc|set|move|sort):/;
   var NEEDS_FULL_BARE = /* @__PURE__ */ new Set([
     "each",
+    "use",
     "detail",
     "effect",
     "invalid",
@@ -2746,6 +2773,9 @@ ${src}` : `"use strict"; return (${src});`;
     boundary: {
       each(pass, el) {
         unsupported(pass, el, "each");
+      },
+      use(pass, el) {
+        unsupported(pass, el, "use");
       },
       detail(pass, el) {
         unsupported(pass, el, "detail");

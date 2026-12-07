@@ -80,7 +80,7 @@ export function addFullDebug(runtime) {
       checks++;
       const srcs = exprSources(root).map((s) => s.src).join(" \0 ");
       const decls = [];
-      for (const el of [root, ...root.querySelectorAll("[state]")]) {
+      for (const el of [root, ...root.querySelectorAll("[state]:not(template)")]) {
         for (const d of parseStateDecl(el.getAttribute("state") || "")) decls.push(d.name);
       }
       for (const name of decls) {

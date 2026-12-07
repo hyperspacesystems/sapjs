@@ -79,6 +79,18 @@ describe("nested scopes: a widget with its own state inside every saved row", ()
     expect(root.outerHTML).not.toMatch(/\smore=/);
     expect(Sap.report().errors).toEqual([]);
   });
+
+  test("named-templates: each stepper keeps its own value on its host, and the total reads both", async () => {
+    const { root } = mountDemo("named-templates");
+    const hosts = root.querySelectorAll("[use]");
+    expect(hosts[0].querySelector("output").textContent).toBe("2");
+    root.querySelectorAll("[use]")[1].querySelectorAll("button")[1].click();
+    await flush();
+    expect(hosts[1].getAttribute("data-value")).toBe("1");
+    expect(hosts[0].getAttribute("data-value")).toBe("2");
+    expect(root.querySelector("main > p:last-of-type").textContent).toBe("3 guests");
+    expect(Sap.report().errors).toEqual([]);
+  });
 });
 
 describe("Persistence — transient state never serializes into the saved file", () => {

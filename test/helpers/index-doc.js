@@ -23,7 +23,7 @@ export const HERO_DEMO = "overview-calc";
 export const EXPECTED_DEMOS = {
   demos: [
     "todo", "sort", "modal-dialog", "filter", "kanban", "validation",
-    "tabs", "batch", "set-reset", "set-bindmatrix", "accordion", "row-widgets",
+    "tabs", "batch", "set-reset", "set-bindmatrix", "accordion", "row-widgets", "named-templates",
   ],
   persistence: ["transient-savedhtml"],
   text: ["richtext-contenteditable", "richtext-embed"],

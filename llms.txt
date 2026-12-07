@@ -686,6 +686,71 @@ the key changes. Two rules keep it out of the saved file:
 </main>
 ```
 
+## Named templates and use
+
+`<template name="NAME" state="...">` defines a reusable template with one element root,
+and `use="NAME"` on a host element draws a copy of that root inside the host.
+
+```html
+<template name="stepper" state="data-value:num=0 data-max:num=9">
+  <div class="stepper">
+    <button set:value="state.value - 1" attr:disabled="state.value <= 0">-</button>
+    <output text="state.value">0</output>
+    <button set:value="state.value + 1" attr:disabled="state.value >= state.max">+</button>
+  </div>
+</template>
+
+<main sap>
+  <label>Adults <span use="stepper" scope="adults" data-value="2"></span></label>
+  <label>Children <span use="stepper" scope="kids" data-max="4"></span></label>
+  <p text="state.adults.value + state.kids.value + ' guests'">2 guests</p>
+</main>
+```
+
+- `<template name="NAME" state="...">` holds one element root. It may sit inside the
+  app, or outside every app where every app on the page can use it. One inside the app
+  wins over one outside.
+- The element with `use="NAME"` is the host, and the host is a scope. Its fields are
+  the template's `state=` declarations plus any `state=` on the host. Field values live
+  as attributes on the host, so every host keeps its own values while the template
+  declares the fields once.
+- `scope="x"` on a host also names it, so the scope around it reads `state.x.FIELD`.
+- The drawn copy carries a `sap-drawn` attribute and is saved in the file, so the page
+  shows it before any script runs. sapjs draws it again only when the drawn copy is
+  missing or empty, or when the template changed since the save. A file saved after the
+  copy was drawn opens with zero writes.
+- Inside the drawn copy, `state` reads the host's fields and, through them, the scopes
+  around the host. `item` is the nearest row. A `bind` there shows and edits the field
+  it names on the host, or on the nearest scope or row around the host that holds it.
+  `set:` and `Sap(el)` there write the host's fields. A write from inside the drawn
+  copy to a field that nothing declares is `E12`, so declare the field in the
+  template's `state=`.
+- clayjs treats the drawn copy as derived, like what a paint writes: comparisons, the
+  dirty check, undo and merges leave it out, so every value that must be saved lives on
+  the host or around it. A template that would keep a saved value inside the drawn copy
+  is error `E61`, and sapjs does not draw it. That covers a saved `state=` field, a
+  `bind` inside a scope of its own without `transient`, `persist`, editable text with no
+  `bind`, a saved list (`items=`), and `use` of a template that has saved fields. An
+  editable element with a `bind` (such as `<h2 bind="title" contenteditable>`) shows and
+  edits the host's field, like an input. Unsaved (`:transient`) fields inside the
+  template are fine.
+- `each="EXPR" use="NAME"` draws every row from the named template, with no `<template>`
+  inside the `each=` element. When that template has `state=`, every row gets its own
+  scope with those fields. A template can use itself through `each`, so data shaped
+  like a tree (JSON with `children`) draws to any depth.
+- Errors, none of which halts the app: `E60` no template has that name (with a
+  did-you-mean; the host keeps what it holds); `E61` a bad template (not one element
+  root, or it would keep a saved value inside the drawn copy); `E62` two templates with
+  one name; `E63` a template draws itself through `use` hosts, or `each` with `use`
+  nests deeper than 100 levels; `E65` the host holds content of its own, which the
+  template would draw over; `E66` `use` on a saved row, a saved list, a `detail=` panel,
+  the app root, or an element that cannot hold a drawn copy such as `<input>`,
+  `<textarea>` or `<img>` (put it on an element inside, or on a `<div>` or `<span>`).
+- `use` is full sapjs. In the sapjs core that clayjs loads by itself, `use` halts with
+  `E50`.
+- Not in this version: passing a value from outside other than as an attribute on the
+  host, and slots that place author content inside a host.
+
 ## Persistence: what survives a save
 
 sapjs state lives in the DOM, so the markup, the rows, the attributes and every
@@ -904,6 +969,12 @@ code degrades per element, and the rest of the app keeps running.
 | `E41` | an `each=` row has no key or a duplicate key; the list keeps its last good rows | no |
 | `E42` | an `each=` container lacks one `<template>` with exactly one element root | no |
 | `E43` | a `bind` in an `each=` row matches no field of the row's record or of the scope the list is drawn in | no |
+| `E60` | `use` names a template that does not exist, with a did-you-mean; the host keeps what it holds | no |
+| `E61` | a `<template name>` lacks a single element root or would keep a saved value inside the drawn copy; sapjs does not draw it | no |
+| `E62` | two `<template name>` elements have the same name | no |
+| `E63` | a template draws itself through `use` hosts, or `each` with `use` nests deeper than 100 levels | no |
+| `E65` | a `use` host holds content of its own, which the template would draw over | no |
+| `E66` | `use` on a saved row, a saved list, a `detail=` panel, the app root, or an element that cannot hold a drawn copy such as `<input>`, `<textarea>` or `<img>`; put it on an element inside, or on a `<div>` or `<span>` | no |
 | `W03` | an unknown `prefix:` attribute, or a bare attribute close to a real one, with a did-you-mean | no |
 | `W04` | a JavaScript expression given to `show-when:` or its family | no |
 | `W30` | the app painted at mount, so the saved file was out of sync with its own state. It counts paints only: `effect` writes and the defaults materialized for visibility verbs are not included | no |

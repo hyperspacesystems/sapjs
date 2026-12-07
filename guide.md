@@ -214,7 +214,33 @@ Instead of a template row in every copy of the list, write one shared blueprint 
 
 Every `items="checks"` list that has no template row of its own clones from this blueprint. That includes lists inside other blueprints. A list's own template row still wins.
 
-Three forms of template appear in this guide: the `template` attribute on a row inside a list, which new records in that list clone from; the shared `<template items="LIST">` blueprint, which every list of that name without a template row clones from; and the `<template>` inside an `each=` element, which draws each view row (section 5).
+Four forms of template appear in this guide: the `template` attribute on a row inside a list, which new records in that list clone from; the shared `<template items="LIST">` blueprint, which every list of that name without a template row clones from; the `<template>` inside an `each=` element, which draws each view row (section 5); and `<template name="NAME">`, which `use="NAME"` draws inside a host or for each `each=` row.
+
+### Named templates and use
+
+Use a named template when the same small control appears in several places. Write `<template name="NAME" state="...">` with one element root, inside the app or outside every app, and put `use="NAME"` on each host.
+
+The host is a scope. Its fields are the template's `state=` declarations plus any `state=` on the host. Those values live as attributes on the host, so every host keeps its own values and the template declares the fields once. Add `scope="x"` so the outer scope reads `state.x.FIELD`. Inside the drawn copy, `state` reads the host and outer scopes, and `set:` and `Sap(el)` write the host's fields.
+
+The drawn copy carries `sap-drawn` and saves in the file, so it shows before any script runs, and a file saved after it was drawn opens with zero writes. SapJS redraws it only when it is missing or empty, or when the template changed since the save. ClayJS treats the drawn copy as derived, leaving it out of comparisons, the dirty check, undo and merges. Every saved value must live on the host or around it. Keeping a saved value inside the drawn copy fails with `E61` and is not drawn; `:transient` fields are fine.
+
+```html
+<template name="stepper" state="data-value:num=0 data-max:num=9">
+  <div class="stepper">
+    <button set:value="state.value - 1" attr:disabled="state.value <= 0">-</button>
+    <output text="state.value">0</output>
+    <button set:value="state.value + 1" attr:disabled="state.value >= state.max">+</button>
+  </div>
+</template>
+
+<main sap>
+  <label>Adults <span use="stepper" scope="adults" data-value="2"></span></label>
+  <label>Children <span use="stepper" scope="kids" data-max="4"></span></label>
+  <p text="state.adults.value + state.kids.value + ' guests'">2 guests</p>
+</main>
+```
+
+Write `each="EXPR" use="NAME"` to draw every row from a named template with no inner `<template>`. When that template has `state=`, every row gets its own scope with those fields. A template can use itself through `each`, so tree data such as JSON with `children` draws to any depth.
 
 ## 5. Build views over the records
 
@@ -388,7 +414,7 @@ What happens by itself:
 - SapJS uses the ClayJS mutation hub, the single watcher ClayJS keeps for page changes. So its own paints never start an autosave and never enter the undo history.
 - A live sync merge, an undo and a redo each run a full pass. After a merge the pass runs before ClayJS records any baseline.
 - ClayJS treats what a paint writes as derived, so comparisons, the dirty check, undo and merges leave it out ([ClayJS guide 7.11](https://clayjs.com/guide.md)).
-- ClayJS loads the SapJS core by itself on any page with a `[sap]` root: records and paints, without `calc:`, `each`, `detail`, `effect`, `invalid`, the actions and `Sap(el)`. Those halt with `E50`, which names full SapJS. Add the `sap.js` tag for them; the markup stays the same, and full SapJS takes the page over from the core.
+- ClayJS loads the SapJS core by itself on any page with a `[sap]` root: records and paints, without `calc:`, `each`, `detail`, `use`, `effect`, `invalid`, the actions and `Sap(el)`. Those halt with `E50`, which names full SapJS. Add the `sap.js` tag for them; the markup stays the same, and full SapJS takes the page over from the core.
 - ClayJS mounts SapJS in a boot phase, after `clay="freeze"` regions record their markup and visitor drafts restore, and the boot baseline settles on the painted page.
 - A route change from the ClayJS router fires `clay:route`, and SapJS runs a pass on it.
 - `confirm=` uses `clay.confirm` when the `clay-ui.js` satellite is loaded. A satellite is an optional ClayJS script loaded beside `clay.js`.
@@ -605,6 +631,9 @@ Traps, keyed by what you see:
 | a flag still reads true after unticking | `:bool` wrote `"false"`, and CSS or code checks presence | declare it `:presence` |
 | a bound `<span>` shows the text but cannot be typed in | `bind` does not make a text leaf editable | add `contenteditable`, or under ClayJS `editmode:contenteditable inert-contenteditable="plaintext-only"` (section 4) |
 | `E43` on a `bind` in a view row | the field belongs neither to the record nor to the scope that holds the `each=` element | declare it on the record, or with `state=` on that scope |
+| `E61` on `<template name>`, and SapJS does not draw it | the template would keep a saved value inside the drawn copy (`persist`, editable text with no `bind`, `items=`, a saved inner `state=` or `bind`, or `use` with saved fields) | declare saved fields in `state=` on `<template name>` or on the host, `bind` editable text to a host field, or mark inner fields `transient` |
+| `E60` on a `use=` host | no `<template name>` has that name, so the host keeps what it holds | match the name to a `<template name>` inside the app or outside every app |
+| `E65` on a `use=` host | the host holds content of its own, which the template would draw over | empty the host, and pass values as attributes on the host |
 | typing in a view row changes nothing in the file | the row's field resolves to per-tab state | declare the field on the record to save it |
 | filtered-out records are saved with `hidden` | `show=` on saved records writes `hidden` | filter in an `each=` view, or paint a hiding rule into a frozen `<style>` (section 5) |
 | the editor dialog opens for every visitor | the key is saved | declare it `transient` |

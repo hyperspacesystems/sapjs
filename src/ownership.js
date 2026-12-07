@@ -30,8 +30,20 @@ const WHEN = /^(show-when|hide-when|option|option-not):/;
 const NEVER = new Set([
   "id", "data-id", "class", "style",
   "sap", "scope", "items", "item", "bind", "state", "template", "cms-template", "sap-ignore",
+  "use", "sap-drawn",
 ]);
 const FORM_STATE = new Set(["value", "checked", "selected"]);
+const NO_DRAW = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|textarea|select|option|script|style|title|template|iframe)$/;
+
+// An element that draws a <template name> inside itself, and the copy it drew.
+function useHost(el) {
+  return el.hasAttribute("use") && !NO_DRAW.test(el.localName) &&
+    !["each", "item", "items", "detail", "sap"].some((a) => el.hasAttribute(a));
+}
+
+function drawnRoot(el) {
+  return el.hasAttribute("sap-drawn") && !!el.parentElement && useHost(el.parentElement);
+}
 
 function recordOwnsFormState(el) {
   return el.hasAttribute("bind") || el.hasAttribute("persist") || !!el.closest("select[bind]");
@@ -42,7 +54,7 @@ function inert(el) {
 }
 
 // An element the engine enters as a scope of its own never starts a plugin boundary.
-const SCOPES = ["sap", "item", "scope", "items", "detail", "each"];
+const SCOPES = ["sap", "item", "scope", "items", "detail", "each", "use"];
 const NONE = [];
 let known = { rules: NONE, within: "", seen: NONE, counted: 0 };
 
@@ -145,6 +157,7 @@ export function ownsAttr(el, name, host = null, live = null) {
     if (boundaryAbove(el, within, host)) return name === BEACON;
   }
   if (name === BEACON) return !!appOf(el, host);
+  if (name === "sap-drawn") return drawnRoot(el) && !!appOf(el, host);
   if (NEVER.has(name)) return false;
   if (FORM_STATE.has(name) && recordOwnsFormState(el)) return false;
   if (name === "hidden") return paintsHidden(el) && !!appOf(el, host);
@@ -184,6 +197,16 @@ function enginePaints(el, out) {
   }
   if (paintsHidden(el)) add("attrs", "hidden");
   if (el.hasAttribute(BEACON)) add("attrs", BEACON);
+  // A named template drawn inside a use host: the engine draws all of it again from the
+  // template, so its whole inside is painted.
+  // Comparisons and merges leave out the host's whole inside; the fingerprint stays in
+  // the signature, so a template edit that changes no text still reads as a repaint.
+  if (useHost(el)) (out || (out = blank())).text = true;
+  if (drawnRoot(el)) {
+    out = out || blank();
+    out.text = true;
+    out.attrs.push("sap-drawn");
+  }
   return out;
 }
 

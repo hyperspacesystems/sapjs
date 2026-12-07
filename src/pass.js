@@ -223,7 +223,7 @@ function runPassBody(app, opts) {
       }
       return;
     }
-    if (!ctx.projection && (!ctx.view || ctx.owner) && plan.bind != null) readBindInto(el, plan, ctx);
+    if (!ctx.projection && !ctx.drawn && (!ctx.view || ctx.owner) && plan.bind != null) readBindInto(el, plan, ctx);
     collectEl(el, plan, ctx);
     for (let c = el.firstElementChild; c; c = c.nextElementSibling) visitOwned(c, scopeObj, ctx);
   }
@@ -317,7 +317,7 @@ function runPassBody(app, opts) {
     app, root, rootObj, paints, stats: { calcs: 0, lists: 0 },
     resolveDefault, readState, collectEl, walkScope,
     changes, full: changes === null, trigger: opts.cause || opts.trigger || "refresh",
-    waiting, wanted,
+    waiting, wanted, draws: 0, viewDraws: 0,
   };
 
   for (const f of features) if (f.begin) f.begin(pass);
@@ -367,8 +367,8 @@ function runPassBody(app, opts) {
   // so one user edit does not spawn N undoable/dirtying derived writes: undo restores
   // the source attribute and we re-derive on undo/redo (platform.js), so a single
   // undo reverts the action and its derived effects together.
-  let writes = 0;
-  let viewWrites = viewChanges;
+  let writes = pass.draws;
+  let viewWrites = viewChanges + pass.viewDraws;
   for (const p of paints) {
     const n = paintOne(p, app);
     if (p.ctx.view) viewWrites += n;

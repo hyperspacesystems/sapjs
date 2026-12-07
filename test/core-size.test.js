@@ -9,16 +9,18 @@
 // 3,800 when the manifest named the grid, with its own attributes for lint, a shipped plugin with
 // no address left unfetched, and Sap.use ending a load in flight (95 bytes). Raised to 3,900 when
 // scopes started to nest: a scope reads the scopes around it, writes find the nearest holder, and
-// row actions find the row (49 bytes).
+// row actions find the row (49 bytes). Raised to 4,150 for named templates (measured 4,117): the
+// core knows a use host is a scope, halts on use with E50, and its mount checks read inside named
+// templates and skip drawn copies.
 
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { gzipSync } = require("node:zlib");
 
 const CORE_0_7_1 = 15762;
-const CEILING = 3900;
+const CEILING = 4150;
 
-test("the core build has grown by no more than 3,900 gzipped bytes over 0.7.1", () => {
+test("the core build has grown by no more than 4,150 gzipped bytes over 0.7.1", () => {
   const size = gzipSync(readFileSync(join(__dirname, "..", "dist", "sap-core.min.js")), { level: 9 }).length;
   expect(size - CORE_0_7_1).toBeGreaterThan(0);
   expect(size - CORE_0_7_1).toBeLessThanOrEqual(CEILING);

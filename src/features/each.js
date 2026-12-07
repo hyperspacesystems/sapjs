@@ -4,6 +4,7 @@
 
 import { planOf, drainPlans } from "../plan.js";
 import { compile, run, runWith } from "../compile.js";
+import { useTemplate, tooDeep, fingerprint } from "./use.js";
 
 function placeAfter(parent, node, ref) {
   const before = ref.nextSibling;
@@ -31,7 +32,18 @@ function reconcileEach(pass, el, ctx) {
   el._sapDrawnEl = drawnElFor(pass.root, el, ctx.state);
   let tmpl = null;
   for (let c = el.firstElementChild; c; c = c.nextElementSibling) if (c.tagName === "TEMPLATE") { tmpl = c; break; }
-  const blueprint = tmpl && tmpl.content.children.length === 1 ? tmpl.content.firstElementChild : null;
+  // each with use draws its rows from a named template; a template with state= gives
+  // every row its own scope of those fields.
+  const named = el.getAttribute("use");
+  let source = tmpl;
+  let rowState = null;
+  if (named) {
+    if (tooDeep(pass, el, named)) return 0;
+    source = useTemplate(pass, el, named);
+    if (!source) return 0;
+    rowState = source.getAttribute("state");
+  }
+  const blueprint = source && source.content.children.length === 1 ? source.content.firstElementChild : null;
   if (!blueprint) {
     app.diag.error("E42", el, { attr: "each", problem: "each needs one <template> child with exactly one element root" });
     return 0;
@@ -70,10 +82,19 @@ function reconcileEach(pass, el, ctx) {
     keys.push(ks);
   }
 
+  let changes = 0;
+  // Rows drawn from a named template that has changed since are drawn again.
+  if (named) {
+    const sig = fingerprint(pass, source) + " " + (rowState || "");
+    if (el._sapEachSig !== undefined && el._sapEachSig !== sig && el._sapEach) {
+      for (const rowEl of el._sapEach.values()) if (rowEl.parentElement === el) { rowEl.remove(); changes++; }
+      el._sapEach = null;
+    }
+    el._sapEachSig = sig;
+  }
   const prev = el._sapEach || new Map();
   const next = new Map();
-  let changes = 0;
-  let after = tmpl;
+  let after = named ? null : tmpl;
   keys.forEach((k, i) => {
     let rowEl = prev.get(k);
     if (!rowEl || rowEl.parentElement !== el) {
@@ -81,11 +102,17 @@ function reconcileEach(pass, el, ctx) {
       const clay = (rowEl.getAttribute("clay") || "").split(/\s+/).filter(Boolean);
       if (!clay.includes("editor-ui")) rowEl.setAttribute("clay", [...clay, "editor-ui"].join(" "));
       rowEl._sapEachRow = true;
+      if (rowState) {
+        const own = rowEl.getAttribute("state");
+        if (!rowEl.hasAttribute("scope")) rowEl.setAttribute("scope", "");
+        rowEl.setAttribute("state", own ? rowState + " " + own : rowState);
+      }
       changes++;
     }
     if (rowEl.getAttribute("data-key") !== k) rowEl.setAttribute("data-key", k);
-    if (after.nextElementSibling !== rowEl) {
-      placeAfter(el, rowEl, after);
+    if ((after ? after.nextElementSibling : el.firstElementChild) !== rowEl) {
+      if (after) placeAfter(el, rowEl, after);
+      else el.insertBefore(rowEl, el.firstChild);
       changes++;
     }
     rowEl._sapEachItem = list[i];

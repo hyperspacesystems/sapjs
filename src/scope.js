@@ -8,6 +8,7 @@ import {
   ownedBind, ownedItems, rowsOf, templateOf, resolveListEl,
   parseStateDecl, readTransient, writeTransient, readDeclared, writeDeclared,
   declaredDefault, nearestViewRow, ownsField, nearestPlainScope, recordElOf, isComposer,
+  isUseHost, declsOf,
 } from "./dom.js";
 import { carrierFor } from "./carrier.js";
 import { walkOwned } from "./dom.js";
@@ -30,8 +31,14 @@ function ownedScope(scopeEl, name) {
 }
 
 function declOn(el, field) {
-  for (const d of parseStateDecl(el.getAttribute("state") || "")) if (d.name === field) return d;
+  for (const d of declsOf(el)) if (d.name === field) return d;
   return null;
+}
+
+// A row's root scope and a use host hold only their declared fields: the binds inside
+// them are projections.
+function projects(el) {
+  return el._sapEachRow || isUseHost(el);
 }
 
 function declarerOf(fromEl, appRoot, field) {
@@ -50,7 +57,7 @@ function declarerOf(fromEl, appRoot, field) {
 // first. Leaving an each= row looks in the record the row stands for, then goes on from
 // the scope the list is drawn in. The root scope of an each= row holds only its state=
 // fields: the binds inside the row are projections of the record.
-function holderOf(fromEl, appRoot, field) {
+export function holderOf(fromEl, appRoot, field) {
   let viewRow = nearestViewRow(fromEl);
   let cur = nearestScopeEl(fromEl) || appRoot;
   while (cur) {
@@ -67,7 +74,7 @@ function holderOf(fromEl, appRoot, field) {
       const shown = holderOf(cur._sapDetailRow, appRoot, field);
       if (shown) return shown;
     }
-    const control = cur._sapEachRow ? null : ownedBind(cur, field);
+    const control = projects(cur) ? null : ownedBind(cur, field);
     if (control && !isComposer(control)) return { control };
     const decl = declOn(cur, field);
     if (decl) return { el: cur, decl };
@@ -81,7 +88,7 @@ function holderOf(fromEl, appRoot, field) {
 // field in a bound control or a state= declaration.
 function rowScopeHolding(el, viewRow, field) {
   for (let cur = el; cur && cur !== viewRow.parentElement; cur = cur.parentElement) {
-    if (cur.hasAttribute("scope") && (declOn(cur, field) || (!cur._sapEachRow && ownedBind(cur, field)))) return cur;
+    if ((cur.hasAttribute("scope") || isUseHost(cur)) && (declOn(cur, field) || (!projects(cur) && ownedBind(cur, field)))) return cur;
   }
   return null;
 }
@@ -159,7 +166,7 @@ export function createAccessor(runtime) {
   }
 
   function readField(ctxEl, appRec, field) {
-    const control = ownedBind(ctxEl, field);
+    const control = projects(ctxEl) ? null : ownedBind(ctxEl, field);
     if (control) return carrierFor(control).read();
     const listEl = ownedItems(ctxEl, field);
     if (listEl) return rowsOf(listEl).map((r) => makeProxy(r, appRec, true));
@@ -187,7 +194,7 @@ export function createAccessor(runtime) {
     const names = new Set();
     let cur = nearestScopeEl(ctxEl) || appRoot;
     while (cur) {
-      for (const d of parseStateDecl(cur.getAttribute("state") || "")) names.add(d.name);
+      for (const d of declsOf(cur)) names.add(d.name);
       if (cur.hasAttribute("sap")) break;
       cur = nearestScopeEl(cur.parentElement);
     }
@@ -243,6 +250,16 @@ export function createAccessor(runtime) {
         key: field,
         problem: `cannot write undeclared field "${field}" — it is a reserved/global name and cannot become state`,
         fix: "pick a different field name, or declare it explicitly in a state= attribute",
+      });
+      return;
+    }
+    // Inside a drawn template a new field would land on the app root and be shared by
+    // every copy of the widget, so it must be declared.
+    const host = ctxEl.closest("[use]");
+    if (host && isUseHost(host) && appRec.root.contains(host)) {
+      appRec.diag.error("E12", ctxEl, {
+        key: field, problem: `unknown state key "${field}" inside the template "${host.getAttribute("use")}"`,
+        fix: `declare it in the template's state=, such as state="${field}:transient"`,
       });
       return;
     }
@@ -308,7 +325,7 @@ export function createAccessor(runtime) {
   }
 
   function doReset(ctxEl, appRec) {
-    const decls = parseStateDecl(ctxEl.getAttribute("state") || "");
+    const decls = declsOf(ctxEl);
     let admitted = true;
     walkOwned(ctxEl, (el) => {
       if (el.hasAttribute("bind") && el._sapViewBind === undefined && !mayWriteRecord(el)) admitted = false;

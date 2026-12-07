@@ -286,7 +286,25 @@
   &lt;li item data-id="" state="data-done:presence"&gt;&lt;span bind="label"&gt;New item&lt;/span&gt;&lt;/li&gt;
 &lt;/template&gt;</code></pre>
 <p>Every <code>items=&quot;checks&quot;</code> list that has no template row of its own clones from this blueprint. That includes lists inside other blueprints. A list&#39;s own template row still wins.</p>
-<p>Three forms of template appear in this guide: the <code>template</code> attribute on a row inside a list, which new records in that list clone from; the shared <code>&lt;template items=&quot;LIST&quot;&gt;</code> blueprint, which every list of that name without a template row clones from; and the <code>&lt;template&gt;</code> inside an <code>each=</code> element, which draws each view row (section 5).</p>
+<p>Four forms of template appear in this guide: the <code>template</code> attribute on a row inside a list, which new records in that list clone from; the shared <code>&lt;template items=&quot;LIST&quot;&gt;</code> blueprint, which every list of that name without a template row clones from; the <code>&lt;template&gt;</code> inside an <code>each=</code> element, which draws each view row (section 5); and <code>&lt;template name=&quot;NAME&quot;&gt;</code>, which <code>use=&quot;NAME&quot;</code> draws inside a host or for each <code>each=</code> row.</p>
+<h3 id="named-templates-and-use"><a class="anchor" href="#named-templates-and-use">#</a>Named templates and use</h3>
+<p>Use a named template when the same small control appears in several places. Write <code>&lt;template name=&quot;NAME&quot; state=&quot;...&quot;&gt;</code> with one element root, inside the app or outside every app, and put <code>use=&quot;NAME&quot;</code> on each host.</p>
+<p>The host is a scope. Its fields are the template&#39;s <code>state=</code> declarations plus any <code>state=</code> on the host. Those values live as attributes on the host, so every host keeps its own values and the template declares the fields once. Add <code>scope=&quot;x&quot;</code> so the outer scope reads <code>state.x.FIELD</code>. Inside the drawn copy, <code>state</code> reads the host and outer scopes, and <code>set:</code> and <code>Sap(el)</code> write the host&#39;s fields.</p>
+<p>The drawn copy carries <code>sap-drawn</code> and saves in the file, so it shows before any script runs, and a file saved after it was drawn opens with zero writes. SapJS redraws it only when it is missing or empty, or when the template changed since the save. ClayJS treats the drawn copy as derived, leaving it out of comparisons, the dirty check, undo and merges. Every saved value must live on the host or around it. Keeping a saved value inside the drawn copy fails with <code>E61</code> and is not drawn; <code>:transient</code> fields are fine.</p>
+<pre class="block"><code class="language-html">&lt;template name="stepper" state="data-value:num=0 data-max:num=9"&gt;
+  &lt;div class="stepper"&gt;
+    &lt;button set:value="state.value - 1" attr:disabled="state.value &lt;= 0"&gt;-&lt;/button&gt;
+    &lt;output text="state.value"&gt;0&lt;/output&gt;
+    &lt;button set:value="state.value + 1" attr:disabled="state.value &gt;= state.max"&gt;+&lt;/button&gt;
+  &lt;/div&gt;
+&lt;/template&gt;
+
+&lt;main sap&gt;
+  &lt;label&gt;Adults &lt;span use="stepper" scope="adults" data-value="2"&gt;&lt;/span&gt;&lt;/label&gt;
+  &lt;label&gt;Children &lt;span use="stepper" scope="kids" data-max="4"&gt;&lt;/span&gt;&lt;/label&gt;
+  &lt;p text="state.adults.value + state.kids.value + ' guests'"&gt;2 guests&lt;/p&gt;
+&lt;/main&gt;</code></pre>
+<p>Write <code>each=&quot;EXPR&quot; use=&quot;NAME&quot;</code> to draw every row from a named template with no inner <code>&lt;template&gt;</code>. When that template has <code>state=</code>, every row gets its own scope with those fields. A template can use itself through <code>each</code>, so tree data such as JSON with <code>children</code> draws to any depth.</p>
 <h2 id="5-build-views-over-the-records"><a class="anchor" href="#5-build-views-over-the-records">#</a>5. Build views over the records</h2>
 <p>A filtered or sorted list must neither copy the records nor change them. This section shows how to draw a view with <code>each=</code>, and how to hide records when the records themselves are the visible list.</p>
 <p>Skip this section if the page shows every record in its saved order, with no search or filter.</p>
@@ -423,7 +441,7 @@
 <li>SapJS uses the ClayJS mutation hub, the single watcher ClayJS keeps for page changes. So its own paints never start an autosave and never enter the undo history.</li>
 <li>A live sync merge, an undo and a redo each run a full pass. After a merge the pass runs before ClayJS records any baseline.</li>
 <li>ClayJS treats what a paint writes as derived, so comparisons, the dirty check, undo and merges leave it out (<a href="https://clayjs.com/guide.md">ClayJS guide 7.11</a>).</li>
-<li>ClayJS loads the SapJS core by itself on any page with a <code>[sap]</code> root: records and paints, without <code>calc:</code>, <code>each</code>, <code>detail</code>, <code>effect</code>, <code>invalid</code>, the actions and <code>Sap(el)</code>. Those halt with <code>E50</code>, which names full SapJS. Add the <code>sap.js</code> tag for them; the markup stays the same, and full SapJS takes the page over from the core.</li>
+<li>ClayJS loads the SapJS core by itself on any page with a <code>[sap]</code> root: records and paints, without <code>calc:</code>, <code>each</code>, <code>detail</code>, <code>use</code>, <code>effect</code>, <code>invalid</code>, the actions and <code>Sap(el)</code>. Those halt with <code>E50</code>, which names full SapJS. Add the <code>sap.js</code> tag for them; the markup stays the same, and full SapJS takes the page over from the core.</li>
 <li>ClayJS mounts SapJS in a boot phase, after <code>clay=&quot;freeze&quot;</code> regions record their markup and visitor drafts restore, and the boot baseline settles on the painted page.</li>
 <li>A route change from the ClayJS router fires <code>clay:route</code>, and SapJS runs a pass on it.</li>
 <li><code>confirm=</code> uses <code>clay.confirm</code> when the <code>clay-ui.js</code> satellite is loaded. A satellite is an optional ClayJS script loaded beside <code>clay.js</code>.</li>
@@ -641,6 +659,21 @@ clay.ready.then(() =&gt; {
 <td><code>E43</code> on a <code>bind</code> in a view row</td>
 <td>the field belongs neither to the record nor to the scope that holds the <code>each=</code> element</td>
 <td>declare it on the record, or with <code>state=</code> on that scope</td>
+</tr>
+<tr>
+<td><code>E61</code> on <code>&lt;template name&gt;</code>, and SapJS does not draw it</td>
+<td>the template would keep a saved value inside the drawn copy (<code>persist</code>, editable text with no <code>bind</code>, <code>items=</code>, a saved inner <code>state=</code> or <code>bind</code>, or <code>use</code> with saved fields)</td>
+<td>declare saved fields in <code>state=</code> on <code>&lt;template name&gt;</code> or on the host, <code>bind</code> editable text to a host field, or mark inner fields <code>transient</code></td>
+</tr>
+<tr>
+<td><code>E60</code> on a <code>use=</code> host</td>
+<td>no <code>&lt;template name&gt;</code> has that name, so the host keeps what it holds</td>
+<td>match the name to a <code>&lt;template name&gt;</code> inside the app or outside every app</td>
+</tr>
+<tr>
+<td><code>E65</code> on a <code>use=</code> host</td>
+<td>the host holds content of its own, which the template would draw over</td>
+<td>empty the host, and pass values as attributes on the host</td>
 </tr>
 <tr>
 <td>typing in a view row changes nothing in the file</td>

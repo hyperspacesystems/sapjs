@@ -14,7 +14,7 @@
 // another document or a detached tree is invisible to the observer, so its plans are
 // built fresh on every read. Without a MutationObserver nothing is cached.
 
-import { parseStateDecl } from "./dom.js";
+import { parseStateDecl, isUseHost } from "./dom.js";
 import { compile, waitsFor } from "./compile.js";
 import { boundaryOf, closedOwner, directiveFor, walkVisible } from "./registry.js";
 
@@ -106,6 +106,7 @@ function buildPlan(el) {
     wants: null,
     ext: false,
     impure: false,
+    use: null,
   };
   for (const attr of el.attributes) {
     const name = attr.name;
@@ -120,6 +121,7 @@ function buildPlan(el) {
         case "scope": plan.scope = true; break;
         case "items": plan.items = true; break;
         case "detail": plan.detail = true; plan.waits = waitsFor(val) || plan.waits; break;
+        case "use": plan.use = val; break;
         case "each": plan.each = true; plan.waits = waitsFor(val) || waitsFor(el.getAttribute("key")) || plan.waits; break;
         case "bind": plan.bind = val; break;
         case "transient": plan.transient = true; break;
@@ -147,7 +149,7 @@ function buildPlan(el) {
     }
   }
   const pluginBoundary = boundaryOf(el);
-  plan.boundary = plan.scope ? "scope" : plan.items ? "items" : plan.detail ? "detail" : plan.each ? "each" : pluginBoundary ? pluginBoundary.name : null;
+  plan.boundary = plan.use != null && isUseHost(el) ? "use" : plan.scope ? "scope" : plan.items ? "items" : plan.detail ? "detail" : plan.each ? "each" : pluginBoundary ? pluginBoundary.name : null;
   if (pluginBoundary && !pluginBoundary.installed) (plan.wants ||= []).push(pluginBoundary.plugin);
   return isEmpty(plan) ? emptyPlan() : plan;
 }
@@ -181,7 +183,7 @@ function emptyPlan() {
       scope: false, items: false, detail: false, each: false,
       boundary: null, bind: null, transient: false,
       decls: null, calcs: null, paints: null, effects: null, invalids: null, waits: null,
-      wants: null, ext: false, impure: false,
+      wants: null, ext: false, impure: false, use: null,
     });
   }
   return empty;
@@ -189,5 +191,5 @@ function emptyPlan() {
 
 function isEmpty(plan) {
   return !plan.inert && !plan.item && plan.boundary === null && plan.bind === null && !plan.transient &&
-    !plan.decls && !plan.calcs && !plan.paints && !plan.effects && !plan.invalids && !plan.wants && !plan.ext;
+    !plan.decls && !plan.calcs && !plan.paints && !plan.effects && !plan.invalids && !plan.wants && !plan.ext && plan.use === null;
 }

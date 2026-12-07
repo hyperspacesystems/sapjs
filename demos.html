@@ -934,6 +934,33 @@
       </main>
     </script>
   </div>
+
+  <!-- NAMED TEMPLATES / USE -->
+  <div class="demo" data-demo="named-templates">
+    <div class="demo-head">
+      <h3>Named templates with <code>use</code></h3>
+      <p>Click either stepper. Each <code>use</code> host keeps its fields in attributes, and <code>scope=</code> names it as <code>state.adults</code>. The drawn copy saves in the file with <code>sap-drawn</code>.</p>
+    </div>
+    <div class="demo-grid">
+      <div class="live"></div>
+      <pre class="code"></pre>
+    </div>
+    <code class="greenline"></code>
+    <script type="text/html">
+      <main sap>
+        <template name="stepper" state="data-value:num=0 data-max:num=9">
+          <span>
+            <button class="pill" set:value="state.value - 1" attr:disabled="state.value <= 0">-</button>
+            <output text="state.value">0</output>
+            <button class="pill" set:value="state.value + 1" attr:disabled="state.value >= state.max">+</button>
+          </span>
+        </template>
+        <p>Adults <span use="stepper" scope="adults" data-value="2"></span></p>
+        <p>Children <span use="stepper" scope="kids" data-max="4"></span></p>
+        <p text="state.adults.value + state.kids.value + ' guests'">2 guests</p>
+      </main>
+    </script>
+  </div>
 </section>
 
 <!-- WRITING STATE -->

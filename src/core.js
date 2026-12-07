@@ -13,7 +13,7 @@ export const FULL_SAPJS = "https://clayjs.com/v1/sap.js";
 
 const NEEDS_FULL_PREFIX = /^(calc|set|move|sort):/;
 const NEEDS_FULL_BARE = new Set([
-  "each", "detail", "effect", "invalid", "confirm", "trigger-add", "trigger-remove", "trigger-reset",
+  "each", "use", "detail", "effect", "invalid", "confirm", "trigger-add", "trigger-remove", "trigger-reset",
 ]);
 
 export function needsFullSapjs(name) {
@@ -61,6 +61,7 @@ registerFeature({
   },
   boundary: {
     each(pass, el) { unsupported(pass, el, "each"); },
+    use(pass, el) { unsupported(pass, el, "use"); },
     detail(pass, el) { unsupported(pass, el, "detail"); },
   },
 });

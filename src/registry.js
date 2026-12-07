@@ -7,7 +7,7 @@
 
 // The attributes that make an element a scope of the engine's own. Such an element is
 // never a plugin boundary, and no plugin can claim one of these names.
-const OWN = ["sap", "item", "scope", "items", "detail", "each"];
+const OWN = ["sap", "item", "scope", "items", "detail", "each", "use"];
 
 const boundaries = new Map(); // attribute -> { name, plugin, opaque, on, installed }
 // A directive is an attribute a plugin parses: an exact name, or a prefix that ends in

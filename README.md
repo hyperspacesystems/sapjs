@@ -322,6 +322,34 @@ An `items=` list placed inside a `detail=` panel is a mount error (`E17`). A nes
 
 **Detail across nested lists and in dialogs.** `detail="lists.cards by state.open"` finds a card in any list. On a `<dialog>`, `detail=` calls `showModal()` and `close()`, and a user close clears a plain `state.NAME` key. Wrap such a dialog in `clay="freeze"` so its `open` attribute is never saved (`W31`; `editor-ui` would remove the dialog from the file), and declare its key `:transient` so a selection is never saved or synced.
 
+## Named templates and use
+
+`<template name="NAME" state="...">` holds one element root, and `use="NAME"` on an element draws a copy of that root inside it. That element is the host, and each host is a scope. Its fields are the template's `state=` declarations plus any `state=` on the host. Those values live as attributes on the host, so every host keeps its own values while the template declares the fields once. `scope="x"` on a host also names it, so the scope around it reads `state.x.FIELD`.
+
+```html
+<template name="stepper" state="data-value:num=0 data-max:num=9">
+  <div class="stepper">
+    <button set:value="state.value - 1" attr:disabled="state.value <= 0">-</button>
+    <output text="state.value">0</output>
+    <button set:value="state.value + 1" attr:disabled="state.value >= state.max">+</button>
+  </div>
+</template>
+
+<main sap>
+  <label>Adults <span use="stepper" scope="adults" data-value="2"></span></label>
+  <label>Children <span use="stepper" scope="kids" data-max="4"></span></label>
+  <p text="state.adults.value + state.kids.value + ' guests'">2 guests</p>
+</main>
+```
+
+- A named template holds one element root. It may sit inside the app, or outside every app where every app on the page can use it. One inside the app wins over one outside.
+- The drawn copy carries a `sap-drawn` attribute and is saved in the file, so the page shows it before any script runs. Sap draws it again only when the drawn copy is missing or empty, or when the template changed since the save. A file saved after the copy was drawn opens with zero writes.
+- Inside the drawn copy, `state` reads the host's fields and, through them, the scopes around the host. `item` is the nearest row. A `bind` there shows and edits the field it names on the host, or on the nearest scope or row around the host that holds it. `set:` and `Sap(el)` there write the host's fields, and a write to a field that nothing declares is `E12`, so declare the field in the template's `state=`.
+- ClayJS treats the drawn copy as derived, like what a paint writes: comparisons, the dirty check, undo and merges leave it out, so every value that must be saved lives on the host or around it. A template that would keep a saved value inside the drawn copy is error `E61`, and Sap does not draw it. That covers a saved `state=` field, a `bind` inside a scope of its own without `transient`, `persist`, editable text with no `bind`, a saved list (`items=`), and `use` of a template that has saved fields. An editable element with a `bind` (such as `<h2 bind="title" contenteditable>`) shows and edits the host's field, like an input. Unsaved (`:transient`) fields inside the template are fine.
+- `each="EXPR" use="NAME"` draws every row from the named template, with no `<template>` inside the `each=` element. When that template has `state=`, every row gets its own scope with those fields. A template can use itself through `each`, so data shaped like a tree (JSON with `children`) draws to any depth.
+- `use` is in full Sap only. In the Sap core that ClayJS loads by itself, `use` halts with `E50`.
+- Not in this version: passing a value from outside other than as an attribute on the host, and slots that place author content inside a host.
+
 ---
 
 ## The console contract
@@ -356,6 +384,7 @@ sap ✓ main[sap] · fields 12 · calcs 4 · paints 18 · actions 6 · lists 2 �
 | `E26` | recompute circuit breaker tripped |
 | `E31` | `bind` on a password without `transient` |
 | `E40`–`E43` | `each`: not an array, a missing or duplicate key, a bad template, `bind` inside a row |
+| `E60`–`E66` | `use`: missing, bad or duplicate template, cycle, deep nesting, host content, or `use` on row, list, `detail`, root or an element that cannot hold a drawn copy (`<input>`, `<textarea>`, `<img>`) |
 | `E52` | a plugin did not load; the element that asked for it keeps its saved content |
 
 Errors that contradict the file's structure halt the app at mount (no listeners arm, the file stays byte-frozen). Everything else degrades per element.

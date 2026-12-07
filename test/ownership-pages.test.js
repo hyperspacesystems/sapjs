@@ -17,7 +17,9 @@ const GRID = [
 ];
 const guide = readFileSync(join(__dirname, "..", "guide.md"), "utf8");
 const apps = [...guide.matchAll(/```html app=(\w+)\n([\s\S]*?)```/g)].map((m) => ({ id: m[1], markup: m[2] }));
-const demos = [...docDemos(), ...pageDemos(), ...apps];
+// A page that draws named templates (use=) is out: 0.7.1 never knew drawn copies, and
+// named-templates.test.js guards how ownership treats them.
+const demos = [...docDemos(), ...pageDemos(), ...apps].filter((demo) => !/\suse="/.test(demo.markup));
 
 afterEach(() => {
   delete window.sapPlugins;

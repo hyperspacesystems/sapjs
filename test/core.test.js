@@ -127,3 +127,11 @@ test("a pass that meets full-only markup writes nothing", () => {
   expect(app.diag.errors.map((e) => e.code)).toContain("E50");
   expect(p.textContent).toBe("saved");
 });
+
+test("the core halts on use with E50 and leaves the saved drawn copy alone", () => {
+  // Fails if the core does not know use: the host would read as a plain element and nothing would say why the widget never works.
+  document.body.innerHTML = `<main sap><template name="t"><b>x</b></template><div use="t"><b sap-drawn="1">saved</b></div></main>`;
+  const app = Sap.mount(document.querySelector("[sap]"));
+  expect(app.diag.errors.map((e) => e.code)).toContain("E50");
+  expect(document.querySelector("[sap-drawn]").textContent).toBe("saved");
+});

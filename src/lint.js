@@ -18,7 +18,7 @@ const COLON_PREFIXES = new Set(["calc", "text", "attr", "class", "css", "set", "
 const WHEN_PREFIXES = new Set(["show-when", "hide-when", "option", "option-not"]);
 const EXPR_SHAPED = /\b(?:state|item|root)\.|===|!==|&&|\|\||[()]|^\s*!/;
 const KNOWN_BARE = new Set([
-  "sap", "scope", "items", "item", "template", "bind", "show", "effect", "invalid",
+  "sap", "scope", "items", "item", "template", "bind", "show", "effect", "invalid", "use", "sap-drawn",
   "detail", "state", "transient", "confirm", "default", "persist", "sortable",
   "trigger-add", "trigger-remove", "trigger-reset", "sap-ignore", "sap-error",
   "no-save", "no-watch", "no-undo",
@@ -41,18 +41,29 @@ function isBound(el) {
   return el.hasAttribute("bind");
 }
 
+// The <template name> elements outside every app, which any app may use.
+function sharedTemplates(root) {
+  const top = root.getRootNode();
+  if (!top.querySelectorAll) return [];
+  return [...top.querySelectorAll("template[name]")].filter((t) => !t.parentElement || !t.parentElement.closest("[sap]"));
+}
+
 // Walk every element under the app, skipping inert subtrees, calling visit(el).
 // A shared <template items> blueprint is checked through its content. A closed plugin
 // boundary is checked as one element: what is inside belongs to its plugin.
 function walkAll(root, visit) {
   visit(root);
   for (let child = root.firstElementChild; child; child = child.nextElementSibling) descend(child);
+  for (const t of sharedTemplates(root)) descend(t);
   function descend(el) {
     if (el.hasAttribute("sap-ignore")) return;
     if (el.tagName === "TEMPLATE") {
-      if (el.hasAttribute("items")) for (let c = el.content.firstElementChild; c; c = c.nextElementSibling) descend(c);
+      if (el.hasAttribute("name")) visit(el);
+      if (el.hasAttribute("items") || el.hasAttribute("name")) for (let c = el.content.firstElementChild; c; c = c.nextElementSibling) descend(c);
       return;
     }
+    // A drawn copy is checked through its template, and drawn again from it.
+    if (el.hasAttribute("sap-drawn") && el.parentElement.hasAttribute("use")) return;
     visit(el);
     if (closedBoundary(el)) return;
     for (let c = el.firstElementChild; c; c = c.nextElementSibling) descend(c);
@@ -72,17 +83,18 @@ export function lintApp(root, diag) {
   // plugin boundary, a bound element (what a person typed into a record is content),
   // and a sap-ignore subtree.
   const tw = root.ownerDocument.createTreeWalker(root, 0x5 /* NodeFilter.SHOW_ELEMENT | SHOW_TEXT */, {
-    acceptNode: (n) => (n.nodeType === 3 ? 1 : closedBoundary(n) || n.hasAttribute("bind") || n.hasAttribute("sap-ignore") ? 2 : 3),
+    acceptNode: (n) => (n.nodeType === 3 ? 1 : closedBoundary(n) || n.hasAttribute("bind") || n.hasAttribute("sap-ignore") || (n.hasAttribute("sap-drawn") && n.parentElement.hasAttribute("use")) ? 2 : 3),
   });
+  const MOUSTACHE = /\{\{.*\}\}/;
   let node;
-  while ((node = tw.nextNode())) {
-    if (/\{\{.*\}\}/.test(node.nodeValue || "")) {
-      halt("E02", node.parentElement || root, {
-        problem: "moustaches in text content are not a Sap feature",
-        fix: 'move the expression onto the element: text="state.x"',
-      });
-      break;
-    }
+  while ((node = tw.nextNode()) && !MOUSTACHE.test(node.nodeValue || ""));
+  // A named template is checked through its markup: the walker never enters .content.
+  const at = node ? node.parentElement || root : [...root.querySelectorAll("template[name]"), ...sharedTemplates(root)].find((t) => MOUSTACHE.test(t.innerHTML));
+  if (at) {
+    halt("E02", at, {
+      problem: "moustaches in text content are not a Sap feature",
+      fix: 'move the expression onto the element: text="state.x"',
+    });
   }
 
   walkAll(root, (el) => {

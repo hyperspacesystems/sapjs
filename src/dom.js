@@ -31,8 +31,29 @@ export function mintId(doc, prefix = "row") {
   }
 }
 
+// An element that draws a named template inside itself. An each= list with use draws
+// rows instead and is not a host.
+export function isUseHost(el) {
+  return el.hasAttribute("use") && !el.hasAttribute("each") && !el.hasAttribute("item") &&
+    !el.hasAttribute("items") && !el.hasAttribute("detail") && !el.hasAttribute("sap");
+}
+
+// The <template name> a use host draws: the app's own, else one outside every app.
+function templateFor(host) {
+  const name = host.getAttribute("use");
+  const app = host.closest("[sap]");
+  let shared = null;
+  for (const t of host.ownerDocument.querySelectorAll("template[name]")) {
+    if (t.getAttribute("name") !== name) continue;
+    const owner = t.parentElement && t.parentElement.closest("[sap]");
+    if (owner === app) return t;
+    if (!owner && !shared) shared = t;
+  }
+  return shared;
+}
+
 export function isScopeBoundary(el) {
-  return el.hasAttribute("scope") || el.hasAttribute("items") || el.hasAttribute("detail") || el.hasAttribute("each") || boundaryOf(el) !== null;
+  return el.hasAttribute("scope") || isUseHost(el) || el.hasAttribute("items") || el.hasAttribute("detail") || el.hasAttribute("each") || boundaryOf(el) !== null;
 }
 
 export function isInert(el) {
@@ -56,7 +77,7 @@ export function walkOwned(scopeEl, visit) {
 export function nearestScopeEl(el) {
   let cur = el;
   while (cur) {
-    if (cur.hasAttribute("sap") || cur.hasAttribute("scope") || cur.hasAttribute("item") || cur.hasAttribute("detail")) {
+    if (cur.hasAttribute("sap") || cur.hasAttribute("scope") || cur.hasAttribute("item") || cur.hasAttribute("detail") || isUseHost(cur)) {
       return cur;
     }
     cur = cur.parentElement;
@@ -79,7 +100,7 @@ export function nearestViewRow(el) {
 export function nearestPlainScope(el) {
   for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
     if (cur.hasAttribute("item") || cur.hasAttribute("sap") || cur.hasAttribute("detail")) return null;
-    if (cur.hasAttribute("scope")) return cur;
+    if (cur.hasAttribute("scope") || isUseHost(cur)) return cur;
     if (cur._sapEachRow) return null;
   }
   return null;
@@ -172,6 +193,20 @@ export function templateOf(listEl) {
     if (c.hasAttribute("item") && c.hasAttribute("template")) return c;
   }
   return sharedTemplate(listEl.closest("[sap]"), listEl.getAttribute("items"));
+}
+
+// The state= declarations an element carries, with those of the template it draws.
+// A host's own state= wins over the template's declaration of the same field. Read
+// from the template itself before the first pass has drawn the host.
+export function declsOf(el) {
+  const own = parseStateDecl(el.getAttribute("state") || "");
+  if (!isUseHost(el)) return own;
+  let fromTemplate = el._sapUseDecls;
+  if (!fromTemplate) {
+    const t = templateFor(el);
+    fromTemplate = t ? parseStateDecl(t.getAttribute("state") || "") : [];
+  }
+  return [...fromTemplate.filter((d) => !own.some((o) => o.name === d.name)), ...own];
 }
 
 export function parseStateDecl(str) {

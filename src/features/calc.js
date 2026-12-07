@@ -63,8 +63,8 @@ export const calcFeature = {
     if (!plan.calcs) return false;
     // calc: inside an each= row is not evaluated; a scope there must not show an outer
     // field of the same name instead.
-    if (ctx.view && ctx.owner) for (const def of plan.calcs) ctx.owner[def.name] = undefined;
-    const owner = ctx.owner || ctx.item || ctx.state;
+    const owner = ctx.owner || (ctx.drawn && ctx.state) || ctx.item || ctx.state;
+    if (ctx.view && (ctx.owner || ctx.drawn)) for (const def of plan.calcs) owner[def.name] = undefined;
     for (const def of plan.calcs) pass.calcs.push({ owner, ownerEl: ctx.ownerEl, name: def.name, entry: def.entry, def, el, ctx });
   },
   compute(pass) {
