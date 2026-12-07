@@ -141,11 +141,10 @@ export function topoSort(calcs) {
     }
     state.set(c.name, 0);
     stack.push(c.name);
-    for (const dep of c.entry.deps.state) {
-      const d = byName.get(dep);
-      if (d && d !== c) visit(d);
-    }
-    for (const dep of c.entry.deps.item) {
+    // Only the reads that name this owner order it: a row calc reads its row as item,
+    // a scope calc reads its scope as state.
+    const deps = c.owner && c.ctx && c.owner === c.ctx.item ? c.entry.deps.item : c.entry.deps.state;
+    for (const dep of deps) {
       const d = byName.get(dep);
       if (d && d !== c) visit(d);
     }

@@ -125,7 +125,7 @@ function runPassBody(app, opts) {
   function readState(el, plan, obj, ctx) {
     const decls = plan.decls;
     if (!decls) return;
-    const cacheRecord = !!ctx.item && !ctx.projection && !ctx.view;
+    const cacheRecord = !!ctx.item && !ctx.owner && !ctx.projection && !ctx.view;
     for (const d of decls) {
       if (d.transient) {
         if (recording) recording.pure = false;
@@ -142,13 +142,13 @@ function runPassBody(app, opts) {
 
   function readBindInto(el, plan, ctx) {
     const field = plan.bind;
-    const owner = ctx.item || ctx.state;
+    const owner = ctx.owner || ctx.item || ctx.state;
     const kind = kindOf(el);
     if (recording && (kind !== "leaf" || plan.transient)) recording.pure = false;
     if (kind === "radio") {
-      if (!(field in owner)) owner[field] = "";
+      if (!Object.prototype.hasOwnProperty.call(owner, field)) owner[field] = "";
       if (el.checked) owner[field] = el.value;
-    } else if (kind === "leaf" && ctx.item && !ctx.projection && !ctx.view) {
+    } else if (kind === "leaf" && ctx.item && !ctx.owner && !ctx.projection && !ctx.view) {
       owner[field] = readText(el);
     } else {
       owner[field] = readControl(el, kind);
@@ -223,16 +223,19 @@ function runPassBody(app, opts) {
       }
       return;
     }
-    if (!ctx.projection && !ctx.view && plan.bind != null) readBindInto(el, plan, ctx);
+    if (!ctx.projection && (!ctx.view || ctx.owner) && plan.bind != null) readBindInto(el, plan, ctx);
     collectEl(el, plan, ctx);
     for (let c = el.firstElementChild; c; c = c.nextElementSibling) visitOwned(c, scopeObj, ctx);
   }
 
+  // A scope reads its own fields first, then those of every scope around it, and
+  // keeps the nearest row as item. The fields read inside it belong to it (owner).
+  // A bare scope adds no field to the scope around it.
   function handleScope(el, parentObj, ctx) {
     const name = el.getAttribute("scope");
-    const childObj = {};
-    parentObj[name] = childObj;
-    const cctx = { root: ctx.root, state: childObj, item: null, ownerEl: el, projection: ctx.projection };
+    const childObj = Object.create(ctx.state);
+    if (name) parentObj[name] = childObj;
+    const cctx = { root: ctx.root, state: childObj, item: ctx.item, owner: childObj, ownerEl: el, projection: ctx.projection, view: ctx.view };
     enterScope(el, childObj, cctx);
   }
 
@@ -312,7 +315,7 @@ function runPassBody(app, opts) {
 
   const pass = {
     app, root, rootObj, paints, stats: { calcs: 0, lists: 0 },
-    resolveDefault, collectEl, walkScope,
+    resolveDefault, readState, collectEl, walkScope,
     changes, full: changes === null, trigger: opts.cause || opts.trigger || "refresh",
     waiting, wanted,
   };

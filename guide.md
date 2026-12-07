@@ -170,7 +170,7 @@ A finished record is one element that carries all of its own data. This card has
 
 `items="cards"` on the container makes each `[item]` child a record in `state.cards`. Records must be direct children of that container. The record's fields come from `state=` declarations on the record element and from `bind` controls inside it.
 
-The record element is a scope. A scope is an element that owns a set of fields: the `sap` root, an `[item]` record, a `detail=` panel, or any element with `scope=`. `scope=` marks an element as a scope that holds its own `state=` fields, like a record without a list. Expressions read the current record's fields as `item.NAME`, and `root.NAME` always reads the app root. Outside any record, `state.NAME` reads the nearest named scope, which is the app root when no `scope=` element sits between. Inside a record, write `item.NAME` and `root.NAME` rather than `state.NAME`, because `state.NAME` there resolves differently in a paint and in an action.
+The record element is a scope. A scope is an element that owns a set of fields: the `sap` root, an `[item]` record, a `detail=` panel, or any element with `scope`. `scope` marks an element as a scope that holds its own `state=` fields, like a record without a list. Expressions read the nearest record's fields as `item.NAME` through any number of scopes inside that record, and `root.NAME` always reads the app root. In both paints and click actions, `state.NAME` reads the nearest scope. A record is not a scope for `state`: inside a record, `state.NAME` reads the scope around the list, or a `scope` element inside the record. A scope reads its own fields first, then the fields of every scope around it up to the app root. A field in an inner scope with the same name hides the outer one for that part of the page.
 
 A text leaf is an element with no child elements, such as the `<span bind="title">` above.
 
@@ -187,7 +187,7 @@ A text leaf is an element with no child elements, such as the `<span bind="title
 
 Three terms appear in the rules below:
 
-- `Sap(el)` returns a proxy for the record that holds `el`, even when a `scope=` element sits between them. Outside any record, it returns the nearest `scope=` element, and otherwise the app root.
+- `Sap(el)` returns a proxy for the nearest scope or record, up to the app root. A `scope` element inside a record is nearer than the record, so `Sap(el)` returns that scope. `Sap(el.closest("[item]"))` still reaches the record.
 - `$key` is a record's `data-id`.
 - `trigger-add="LIST"` makes a button or form add a record to LIST. `Sap(el).$add("LIST")` does the same from a script and returns the new record's proxy.
 
@@ -232,7 +232,7 @@ A finished view shows the records in a different order or subset, and leaves the
 </ul>
 ```
 
-`each=` takes an expression that returns an array. SapJS clones the `<template>` once per array element and places the rows after it, in array order. Inside a row, `item` is the array element.
+`each=` takes an expression that returns an array. SapJS clones the `<template>` once per array element and places the rows after it, in array order. Inside a row, `item` is the array element. A bare `scope` on the `<template>` root element gives every drawn row its own `state=` fields on the row element; declare them `:transient` to keep them out of the file. Those fields follow the row through a reorder and end when the row leaves the list, while a `bind` in the row still edits the record.
 
 - Rows are matched by `key=`, which defaults to `item.$key`. A reorder moves the existing rows instead of rebuilding them, so focus and scroll inside a row survive.
 - View rows carry `clay="editor-ui"`. ClayJS never saves or syncs them, and each tab draws its own. They never count as mount writes.

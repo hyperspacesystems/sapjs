@@ -7,7 +7,7 @@ import {
   nearestScopeEl, nearestItemEl, isInsideDetail, keyOf, mintId,
   ownedBind, ownedItems, rowsOf, templateOf, resolveListEl,
   parseStateDecl, readTransient, writeTransient, readDeclared, writeDeclared,
-  declaredDefault, nearestViewRow, ownsField,
+  declaredDefault, nearestViewRow, ownsField, nearestPlainScope, recordElOf, isComposer,
 } from "./dom.js";
 import { carrierFor } from "./carrier.js";
 import { walkOwned } from "./dom.js";
@@ -21,6 +21,7 @@ const ID_REF_ATTRS = [
 ];
 
 function ownedScope(scopeEl, name) {
+  if (!name) return null;
   let found = null;
   walkOwned(scopeEl, (el) => {
     if (!found && el.getAttribute("scope") === name) found = el;
@@ -28,14 +29,59 @@ function ownedScope(scopeEl, name) {
   return found;
 }
 
+function declOn(el, field) {
+  for (const d of parseStateDecl(el.getAttribute("state") || "")) if (d.name === field) return d;
+  return null;
+}
+
 function declarerOf(fromEl, appRoot, field) {
   let cur = nearestScopeEl(fromEl) || appRoot;
   while (cur) {
-    for (const d of parseStateDecl(cur.getAttribute("state") || "")) {
-      if (d.name === field) return { el: cur, decl: d };
-    }
+    const decl = declOn(cur, field);
+    if (decl) return { el: cur, decl };
     if (cur.hasAttribute("sap")) break;
     cur = nearestScopeEl(cur.parentElement);
+  }
+  return null;
+}
+
+// Where a field lives: the nearest scope or row, from fromEl up to the app, that binds
+// a control to it or declares it in state=. A detail panel looks in the record it shows
+// first. Leaving an each= row looks in the record the row stands for, then goes on from
+// the scope the list is drawn in. The root scope of an each= row holds only its state=
+// fields: the binds inside the row are projections of the record.
+function holderOf(fromEl, appRoot, field) {
+  let viewRow = nearestViewRow(fromEl);
+  let cur = nearestScopeEl(fromEl) || appRoot;
+  while (cur) {
+    if (viewRow && !viewRow.contains(cur)) {
+      const src = recordElOf(viewRow._sapEachItem);
+      if (src && ownsField(src, field)) return holderOf(src, appRoot, field);
+      const drawn = viewRow.parentElement && viewRow.parentElement._sapDrawnEl;
+      if (!drawn || !drawn.isConnected) return null;
+      viewRow = nearestViewRow(drawn);
+      cur = nearestScopeEl(drawn) || appRoot;
+      continue;
+    }
+    if (cur._sapDetailRow && cur.hasAttribute("detail")) {
+      const shown = holderOf(cur._sapDetailRow, appRoot, field);
+      if (shown) return shown;
+    }
+    const control = cur._sapEachRow ? null : ownedBind(cur, field);
+    if (control && !isComposer(control)) return { control };
+    const decl = declOn(cur, field);
+    if (decl) return { el: cur, decl };
+    if (cur.hasAttribute("sap")) break;
+    cur = nearestScopeEl(cur.parentElement);
+  }
+  return null;
+}
+
+// A scope inside an each= row, up to and including the row's own root, that holds
+// field in a bound control or a state= declaration.
+function rowScopeHolding(el, viewRow, field) {
+  for (let cur = el; cur && cur !== viewRow.parentElement; cur = cur.parentElement) {
+    if (cur.hasAttribute("scope") && (declOn(cur, field) || (!cur._sapEachRow && ownedBind(cur, field)))) return cur;
   }
   return null;
 }
@@ -49,7 +95,20 @@ function inferType(v) {
 export function createAccessor(runtime) {
   // runtime: { appFor(el), schedule(app, trigger), moveInto(parent, el) }
 
+  // The nearest scope or row: a scope inside a row is nearer than the row.
   function contextElFor(el) {
+    const own = nearestPlainScope(el);
+    if (own) {
+      const appRec = runtime.appFor(el);
+      return appRec ? { ctxEl: own, appRec, isRow: false } : null;
+    }
+    return rowContextFor(el);
+  }
+
+  // The row el sits in (a saved row, the record an each= row stands for, or the record
+  // a detail panel shows), passing over any scope inside it; outside a row, the
+  // nearest scope. Row actions (remove, add, move) act here.
+  function rowContextFor(el) {
     const appRec = runtime.appFor(el);
     if (!appRec) return null;
     const viewRow = nearestViewRow(el);
@@ -75,6 +134,11 @@ export function createAccessor(runtime) {
     return makeProxy(res.ctxEl, res.appRec, res.isRow);
   }
 
+  function rowProxy(el) {
+    const res = rowContextFor(el);
+    return res ? makeProxy(res.ctxEl, res.appRec, res.isRow) : null;
+  }
+
   // The proxy a bind or set: inside an each= row writes through. A field the row's
   // record owns goes to the record (nothing, if the record was just removed);
   // anything else goes to the scope the list is drawn in, the same place the pass
@@ -83,6 +147,8 @@ export function createAccessor(runtime) {
     const viewRow = nearestViewRow(el);
     if (!viewRow) return Sap(el);
     const appRec = runtime.appFor(el);
+    const own = rowScopeHolding(el, viewRow, field);
+    if (own) return makeProxy(own, appRec, false);
     const source = viewRow._sapEachItem && viewRow._sapEachItem.$el;
     if (source && source.nodeType === 1 && source.hasAttribute("item") && ownsField(source, field)) {
       return source.isConnected ? makeProxy(source, appRec, true) : null;
@@ -99,10 +165,11 @@ export function createAccessor(runtime) {
     if (listEl) return rowsOf(listEl).map((r) => makeProxy(r, appRec, true));
     const sub = ownedScope(ctxEl, field);
     if (sub) return makeProxy(sub, appRec, false);
-    const decl = declarerOf(ctxEl, appRec.root, field);
-    if (decl) {
-      if (decl.decl.transient) return readTransient(decl.el, decl.decl);
-      return readDeclared(decl.el, decl.decl);
+    const held = holderOf(ctxEl, appRec.root, field);
+    if (held && held.control) return carrierFor(held.control).read();
+    if (held) {
+      if (held.decl.transient) return readTransient(held.el, held.decl);
+      return readDeclared(held.el, held.decl);
     }
     const snap = ctxEl._sapScope;
     return snap ? snap[field] : undefined;
@@ -132,12 +199,15 @@ export function createAccessor(runtime) {
   }
 
   function writeField(ctxEl, appRec, field, value) {
-    const control = ownedBind(ctxEl, field);
-    if (control) {
-      if (!mayWriteRecord(control)) return;
-      carrierFor(control).write(value);
+    const held = holderOf(ctxEl, appRec.root, field);
+    if (held && held.control) {
+      if (!mayWriteRecord(held.control)) return;
+      carrierFor(held.control).write(value);
       return;
     }
+    // A calc: of that name between here and the field's holder makes it read-only; an
+    // inner declaration hides an outer calc:.
+    const holderEl = held && held.el;
     let probe = ctxEl;
     while (probe) {
       for (const attr of probe.attributes) {
@@ -146,10 +216,10 @@ export function createAccessor(runtime) {
           return;
         }
       }
-      if (probe.hasAttribute("sap")) break;
+      if (probe === holderEl || probe.hasAttribute("sap")) break;
       probe = probe.parentElement;
     }
-    const decl = declarerOf(ctxEl, appRec.root, field);
+    const decl = held;
     if (decl) {
       if (!mayWriteRecord(decl.el, { transient: decl.decl.transient })) return;
       setStateAttr(decl.el, field, value, decl.decl, appRec);
@@ -241,14 +311,14 @@ export function createAccessor(runtime) {
     const decls = parseStateDecl(ctxEl.getAttribute("state") || "");
     let admitted = true;
     walkOwned(ctxEl, (el) => {
-      if (el.hasAttribute("bind") && !mayWriteRecord(el)) admitted = false;
+      if (el.hasAttribute("bind") && el._sapViewBind === undefined && !mayWriteRecord(el)) admitted = false;
     });
     for (const d of decls) {
       if (!mayWriteRecord(ctxEl, { transient: d.transient })) admitted = false;
     }
     if (!admitted) return;
     walkOwned(ctxEl, (el) => {
-      if (el.hasAttribute("bind")) {
+      if (el.hasAttribute("bind") && el._sapViewBind === undefined) {
         const c = carrierFor(el);
         const def = el.getAttribute("default");
         if (c.kind === "checkbox" || c.kind === "radio") {
@@ -294,14 +364,18 @@ export function createAccessor(runtime) {
   }
 
   function makeProxy(ctxEl, appRec, isRow) {
+    // The scope on an each= row's root holds that row's state; its row verbs act on
+    // the record the row stands for.
+    const record = ctxEl._sapEachRow ? recordElOf(ctxEl._sapEachItem) : null;
+    const rowEl = record || ctxEl;
     const verbs = {
       get $el() { return ctxEl; },
-      get $key() { return keyOf(ctxEl, isRow ? "row" : "scope"); },
-      get $index() { return rowIndex(ctxEl); },
-      $add(name) { return doAdd(ctxEl, appRec, name); },
+      get $key() { return keyOf(rowEl, isRow || record ? "row" : "scope"); },
+      get $index() { return rowIndex(rowEl); },
+      $add(name) { return doAdd(rowEl, appRec, name); },
       $reset() { doReset(ctxEl, appRec); return proxy; },
-      $remove() { doRemove(ctxEl, appRec); },
-      $move(target) { doMove(ctxEl, appRec, target); },
+      $remove() { doRemove(rowEl, appRec); },
+      $move(target) { doMove(rowEl, appRec, target); },
       get $appRec() { return appRec; },
     };
     const proxy = new Proxy(verbs, {
@@ -323,5 +397,5 @@ export function createAccessor(runtime) {
     return proxy;
   }
 
-  return { Sap, contextElFor, readField, writeField, makeProxy, writeTargetFor };
+  return { Sap, rowProxy, contextElFor, readField, writeField, makeProxy, writeTargetFor };
 }

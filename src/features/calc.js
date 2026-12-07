@@ -15,6 +15,44 @@ function depth(el) {
   return d;
 }
 
+// The group of the nearest scope around owner that computes field, unless a field
+// declared in between hides it.
+function outerCalcGroup(groups, owner, field) {
+  for (let o = Object.getPrototypeOf(owner); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+    const g = groups.get(o);
+    if (g && g.names.has(field)) return g;
+    if (Object.prototype.hasOwnProperty.call(o, field)) return null;
+  }
+  return null;
+}
+
+// Deepest owner first, so a parent's calc sees its rows' calcs. A group that reads a
+// calc of a scope around it runs after that scope's group.
+function orderGroups(groups) {
+  const list = [...groups.values()].sort((a, b) => depth(b.ownerEl) - depth(a.ownerEl));
+  const needs = new Map();
+  for (const [owner, g] of groups) {
+    for (const c of g.list) {
+      for (const dep of c.entry.deps.state) {
+        if (g.names.has(dep)) continue;
+        const src = outerCalcGroup(groups, owner, dep);
+        if (src) (needs.get(g) || needs.set(g, new Set()).get(g)).add(src);
+      }
+    }
+  }
+  if (!needs.size) return list;
+  const out = [];
+  const seen = new Set();
+  const visit = (g) => {
+    if (seen.has(g)) return;
+    seen.add(g);
+    for (const d of needs.get(g) || []) visit(d);
+    out.push(g);
+  };
+  for (const g of list) visit(g);
+  return out;
+}
+
 export const calcFeature = {
   name: "calc",
   order: 20,
@@ -23,7 +61,10 @@ export const calcFeature = {
   },
   collect(pass, el, plan, ctx) {
     if (!plan.calcs) return false;
-    const owner = ctx.item || ctx.state;
+    // calc: inside an each= row is not evaluated; a scope there must not show an outer
+    // field of the same name instead.
+    if (ctx.view && ctx.owner) for (const def of plan.calcs) ctx.owner[def.name] = undefined;
+    const owner = ctx.owner || ctx.item || ctx.state;
     for (const def of plan.calcs) pass.calcs.push({ owner, ownerEl: ctx.ownerEl, name: def.name, entry: def.entry, def, el, ctx });
   },
   compute(pass) {
@@ -32,12 +73,13 @@ export const calcFeature = {
     for (const c of pass.calcs) {
       let g = groups.get(c.owner);
       if (!g) {
-        g = { ownerEl: c.ownerEl, list: [] };
+        g = { ownerEl: c.ownerEl, list: [], names: new Set() };
         groups.set(c.owner, g);
       }
       g.list.push(c);
+      g.names.add(c.name);
     }
-    const ordered = [...groups.values()].sort((a, b) => depth(b.ownerEl) - depth(a.ownerEl));
+    const ordered = orderGroups(groups);
     for (const g of ordered) {
       let sorted;
       try {

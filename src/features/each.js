@@ -103,11 +103,21 @@ function reconcileEach(pass, el, ctx) {
   // edits its attributes, so their plans are cleared before the rows are read.
   drainPlans();
 
+  // A row whose template root carries scope gets its own state, read from the row
+  // element, so unsaved fields follow the row through a reorder and end with it.
   keys.forEach((k, i) => {
     const rowEl = next.get(k);
-    const rctx = { root: ctx.root, state: ctx.state, item: list[i], ownerEl: rowEl, projection: false, view: true };
-    pass.collectEl(rowEl, planOf(rowEl), rctx);
-    pass.walkScope(rowEl, {}, rctx);
+    const plan = planOf(rowEl);
+    const state = plan.scope ? Object.create(ctx.state) : ctx.state;
+    const rctx = { root: ctx.root, state, item: list[i], ownerEl: rowEl, projection: false, view: true };
+    if (plan.scope) {
+      pass.readState(rowEl, plan, state, rctx);
+      rowEl._sapScope = state;
+    } else if (rowEl._sapScope) {
+      rowEl._sapScope = null;
+    }
+    pass.collectEl(rowEl, plan, rctx);
+    pass.walkScope(rowEl, plan.scope ? state : {}, rctx);
   });
   return changes;
 }

@@ -415,6 +415,14 @@ var Sap = (() => {
     }
     return null;
   }
+  function nearestPlainScope(el) {
+    for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      if (cur.hasAttribute("item") || cur.hasAttribute("sap") || cur.hasAttribute("detail")) return null;
+      if (cur.hasAttribute("scope")) return cur;
+      if (cur._sapEachRow) return null;
+    }
+    return null;
+  }
   function nearestItemEl(el) {
     let cur = el;
     while (cur) {
@@ -781,11 +789,8 @@ ${src}` : `"use strict"; return (${src});`;
       }
       state.set(c.name, 0);
       stack.push(c.name);
-      for (const dep of c.entry.deps.state) {
-        const d = byName.get(dep);
-        if (d && d !== c) visit(d);
-      }
-      for (const dep of c.entry.deps.item) {
+      const deps = c.owner && c.ctx && c.owner === c.ctx.item ? c.entry.deps.item : c.entry.deps.state;
+      for (const dep of deps) {
         const d = byName.get(dep);
         if (d && d !== c) visit(d);
       }
@@ -1673,7 +1678,7 @@ ${src}` : `"use strict"; return (${src});`;
     function readState(el, plan, obj, ctx) {
       const decls = plan.decls;
       if (!decls) return;
-      const cacheRecord = !!ctx.item && !ctx.projection && !ctx.view;
+      const cacheRecord = !!ctx.item && !ctx.owner && !ctx.projection && !ctx.view;
       for (const d of decls) {
         if (d.transient) {
           if (recording) recording.pure = false;
@@ -1689,13 +1694,13 @@ ${src}` : `"use strict"; return (${src});`;
     }
     function readBindInto(el, plan, ctx) {
       const field = plan.bind;
-      const owner = ctx.item || ctx.state;
+      const owner = ctx.owner || ctx.item || ctx.state;
       const kind = kindOf(el);
       if (recording && (kind !== "leaf" || plan.transient)) recording.pure = false;
       if (kind === "radio") {
-        if (!(field in owner)) owner[field] = "";
+        if (!Object.prototype.hasOwnProperty.call(owner, field)) owner[field] = "";
         if (el.checked) owner[field] = el.value;
-      } else if (kind === "leaf" && ctx.item && !ctx.projection && !ctx.view) {
+      } else if (kind === "leaf" && ctx.item && !ctx.owner && !ctx.projection && !ctx.view) {
         owner[field] = readText(el);
       } else {
         owner[field] = readControl(el, kind);
@@ -1761,15 +1766,15 @@ ${src}` : `"use strict"; return (${src});`;
         }
         return;
       }
-      if (!ctx.projection && !ctx.view && plan.bind != null) readBindInto(el, plan, ctx);
+      if (!ctx.projection && (!ctx.view || ctx.owner) && plan.bind != null) readBindInto(el, plan, ctx);
       collectEl(el, plan, ctx);
       for (let c = el.firstElementChild; c; c = c.nextElementSibling) visitOwned(c, scopeObj, ctx);
     }
     function handleScope(el, parentObj, ctx) {
       const name = el.getAttribute("scope");
-      const childObj = {};
-      parentObj[name] = childObj;
-      const cctx = { root: ctx.root, state: childObj, item: null, ownerEl: el, projection: ctx.projection };
+      const childObj = Object.create(ctx.state);
+      if (name) parentObj[name] = childObj;
+      const cctx = { root: ctx.root, state: childObj, item: ctx.item, owner: childObj, ownerEl: el, projection: ctx.projection, view: ctx.view };
       enterScope(el, childObj, cctx);
     }
     function handleItems(listEl, parentObj, ctx) {
@@ -1851,6 +1856,7 @@ ${src}` : `"use strict"; return (${src});`;
       paints,
       stats: { calcs: 0, lists: 0 },
       resolveDefault,
+      readState,
       collectEl,
       walkScope,
       changes,
@@ -2816,20 +2822,46 @@ ${src}` : `"use strict"; return (${src});`;
     "aria-owns"
   ];
   function ownedScope(scopeEl, name) {
+    if (!name) return null;
     let found = null;
     walkOwned(scopeEl, (el) => {
       if (!found && el.getAttribute("scope") === name) found = el;
     });
     return found;
   }
-  function declarerOf(fromEl, appRoot, field) {
+  function declOn(el, field) {
+    for (const d of parseStateDecl(el.getAttribute("state") || "")) if (d.name === field) return d;
+    return null;
+  }
+  function holderOf(fromEl, appRoot, field) {
+    let viewRow = nearestViewRow(fromEl);
     let cur = nearestScopeEl(fromEl) || appRoot;
     while (cur) {
-      for (const d of parseStateDecl(cur.getAttribute("state") || "")) {
-        if (d.name === field) return { el: cur, decl: d };
+      if (viewRow && !viewRow.contains(cur)) {
+        const src = recordElOf(viewRow._sapEachItem);
+        if (src && ownsField(src, field)) return holderOf(src, appRoot, field);
+        const drawn = viewRow.parentElement && viewRow.parentElement._sapDrawnEl;
+        if (!drawn || !drawn.isConnected) return null;
+        viewRow = nearestViewRow(drawn);
+        cur = nearestScopeEl(drawn) || appRoot;
+        continue;
       }
+      if (cur._sapDetailRow && cur.hasAttribute("detail")) {
+        const shown = holderOf(cur._sapDetailRow, appRoot, field);
+        if (shown) return shown;
+      }
+      const control = cur._sapEachRow ? null : ownedBind(cur, field);
+      if (control && !isComposer(control)) return { control };
+      const decl = declOn(cur, field);
+      if (decl) return { el: cur, decl };
       if (cur.hasAttribute("sap")) break;
       cur = nearestScopeEl(cur.parentElement);
+    }
+    return null;
+  }
+  function rowScopeHolding(el, viewRow, field) {
+    for (let cur = el; cur && cur !== viewRow.parentElement; cur = cur.parentElement) {
+      if (cur.hasAttribute("scope") && (declOn(cur, field) || !cur._sapEachRow && ownedBind(cur, field))) return cur;
     }
     return null;
   }
@@ -2840,6 +2872,14 @@ ${src}` : `"use strict"; return (${src});`;
   }
   function createAccessor(runtime2) {
     function contextElFor(el) {
+      const own = nearestPlainScope(el);
+      if (own) {
+        const appRec = runtime2.appFor(el);
+        return appRec ? { ctxEl: own, appRec, isRow: false } : null;
+      }
+      return rowContextFor(el);
+    }
+    function rowContextFor(el) {
       const appRec = runtime2.appFor(el);
       if (!appRec) return null;
       const viewRow = nearestViewRow(el);
@@ -2863,10 +2903,16 @@ ${src}` : `"use strict"; return (${src});`;
       if (!res) return null;
       return makeProxy(res.ctxEl, res.appRec, res.isRow);
     }
+    function rowProxy(el) {
+      const res = rowContextFor(el);
+      return res ? makeProxy(res.ctxEl, res.appRec, res.isRow) : null;
+    }
     function writeTargetFor(el, field) {
       const viewRow = nearestViewRow(el);
       if (!viewRow) return Sap2(el);
       const appRec = runtime2.appFor(el);
+      const own = rowScopeHolding(el, viewRow, field);
+      if (own) return makeProxy(own, appRec, false);
       const source = viewRow._sapEachItem && viewRow._sapEachItem.$el;
       if (source && source.nodeType === 1 && source.hasAttribute("item") && ownsField(source, field)) {
         return source.isConnected ? makeProxy(source, appRec, true) : null;
@@ -2882,10 +2928,11 @@ ${src}` : `"use strict"; return (${src});`;
       if (listEl) return rowsOf(listEl).map((r) => makeProxy(r, appRec, true));
       const sub = ownedScope(ctxEl, field);
       if (sub) return makeProxy(sub, appRec, false);
-      const decl = declarerOf(ctxEl, appRec.root, field);
-      if (decl) {
-        if (decl.decl.transient) return readTransient(decl.el, decl.decl);
-        return readDeclared(decl.el, decl.decl);
+      const held = holderOf(ctxEl, appRec.root, field);
+      if (held && held.control) return carrierFor(held.control).read();
+      if (held) {
+        if (held.decl.transient) return readTransient(held.el, held.decl);
+        return readDeclared(held.el, held.decl);
       }
       const snap = ctxEl._sapScope;
       return snap ? snap[field] : void 0;
@@ -2910,12 +2957,13 @@ ${src}` : `"use strict"; return (${src});`;
       return names;
     }
     function writeField(ctxEl, appRec, field, value) {
-      const control = ownedBind(ctxEl, field);
-      if (control) {
-        if (!mayWriteRecord(control)) return;
-        carrierFor(control).write(value);
+      const held = holderOf(ctxEl, appRec.root, field);
+      if (held && held.control) {
+        if (!mayWriteRecord(held.control)) return;
+        carrierFor(held.control).write(value);
         return;
       }
+      const holderEl = held && held.el;
       let probe = ctxEl;
       while (probe) {
         for (const attr of probe.attributes) {
@@ -2924,10 +2972,10 @@ ${src}` : `"use strict"; return (${src});`;
             return;
           }
         }
-        if (probe.hasAttribute("sap")) break;
+        if (probe === holderEl || probe.hasAttribute("sap")) break;
         probe = probe.parentElement;
       }
-      const decl = declarerOf(ctxEl, appRec.root, field);
+      const decl = held;
       if (decl) {
         if (!mayWriteRecord(decl.el, { transient: decl.decl.transient })) return;
         setStateAttr(decl.el, field, value, decl.decl, appRec);
@@ -3007,14 +3055,14 @@ ${src}` : `"use strict"; return (${src});`;
       const decls = parseStateDecl(ctxEl.getAttribute("state") || "");
       let admitted = true;
       walkOwned(ctxEl, (el) => {
-        if (el.hasAttribute("bind") && !mayWriteRecord(el)) admitted = false;
+        if (el.hasAttribute("bind") && el._sapViewBind === void 0 && !mayWriteRecord(el)) admitted = false;
       });
       for (const d of decls) {
         if (!mayWriteRecord(ctxEl, { transient: d.transient })) admitted = false;
       }
       if (!admitted) return;
       walkOwned(ctxEl, (el) => {
-        if (el.hasAttribute("bind")) {
+        if (el.hasAttribute("bind") && el._sapViewBind === void 0) {
           const c = carrierFor(el);
           const def = el.getAttribute("default");
           if (c.kind === "checkbox" || c.kind === "radio") {
@@ -3056,28 +3104,30 @@ ${src}` : `"use strict"; return (${src});`;
       return rowsOf(list).indexOf(ctxEl);
     }
     function makeProxy(ctxEl, appRec, isRow) {
+      const record = ctxEl._sapEachRow ? recordElOf(ctxEl._sapEachItem) : null;
+      const rowEl = record || ctxEl;
       const verbs = {
         get $el() {
           return ctxEl;
         },
         get $key() {
-          return keyOf(ctxEl, isRow ? "row" : "scope");
+          return keyOf(rowEl, isRow || record ? "row" : "scope");
         },
         get $index() {
-          return rowIndex(ctxEl);
+          return rowIndex(rowEl);
         },
         $add(name) {
-          return doAdd(ctxEl, appRec, name);
+          return doAdd(rowEl, appRec, name);
         },
         $reset() {
           doReset(ctxEl, appRec);
           return proxy;
         },
         $remove() {
-          doRemove(ctxEl, appRec);
+          doRemove(rowEl, appRec);
         },
         $move(target) {
-          doMove(ctxEl, appRec, target);
+          doMove(rowEl, appRec, target);
         },
         get $appRec() {
           return appRec;
@@ -3104,7 +3154,7 @@ ${src}` : `"use strict"; return (${src});`;
       });
       return proxy;
     }
-    return { Sap: Sap2, contextElFor, readField, writeField, makeProxy, writeTargetFor };
+    return { Sap: Sap2, rowProxy, contextElFor, readField, writeField, makeProxy, writeTargetFor };
   }
 
   // src/actions.js
@@ -3141,7 +3191,8 @@ ${src}` : `"use strict"; return (${src});`;
         const itemEl = nearestItemEl(el);
         if (itemEl && itemEl.hasAttribute("item")) item = itemEl._sapScope || null;
       }
-      const scopeEl = nearestScopeEl(el) || appRec.root;
+      let scopeEl = nearestScopeEl(el) || appRec.root;
+      while (scopeEl !== appRec.root && scopeEl.hasAttribute("item")) scopeEl = nearestScopeEl(scopeEl.parentElement) || appRec.root;
       const state = scopeEl._sapScope || appRec._state || {};
       return { state, item, el, root: appRec._state || {} };
     }
@@ -3261,12 +3312,14 @@ ${src}` : `"use strict"; return (${src});`;
     }
     function runAction(actionEl, appRec) {
       gateThenRun(actionEl, appRec, () => {
-        const proxy = Sap2(actionEl);
+        const proxy = accessor.rowProxy(actionEl);
         for (const a of [...actionEl.attributes]) {
           const n2 = a.name;
           if (n2 === "trigger-remove") proxy && proxy.$remove();
-          else if (n2 === "trigger-reset") proxy && proxy.$reset();
-          else if (n2 === "trigger-add") {
+          else if (n2 === "trigger-reset") {
+            const own = Sap2(actionEl);
+            own && own.$reset();
+          } else if (n2 === "trigger-add") {
             const row = proxy && proxy.$add(a.value);
             if (row) focusFirstEditable(row.$el);
           } else if (n2 === "move:up") {
@@ -3297,7 +3350,7 @@ ${src}` : `"use strict"; return (${src});`;
       else cr.write(def != null ? def : "");
     }
     function addFromForm(formEl, appRec, listName) {
-      const proxy = Sap2(formEl);
+      const proxy = accessor.rowProxy(formEl);
       if (!proxy) return;
       const newRow = proxy.$add(listName);
       if (!newRow) return;
@@ -3352,6 +3405,8 @@ ${src}` : `"use strict"; return (${src});`;
     function routeInput(t, appRec) {
       const composer = t.hasAttribute("bind") && isComposer(t);
       if (!composer && t.hasAttribute("bind") && nearestViewRow(t)) {
+        const own = nearestPlainScope(t);
+        if (own && !own._sapEachRow) return false;
         const field = t.getAttribute("bind");
         const target = t._sapViewBind ? accessor.writeTargetFor(t, field) : null;
         if (target) target[field] = carrierFor(t).read();
@@ -3642,7 +3697,7 @@ ${src}` : `"use strict"; return (${src});`;
     boundary: {
       detail(pass, el, plan, parentObj, ctx) {
         for (const d of parseStateDecl(el.getAttribute("state") || "")) {
-          if (!(d.name in parentObj)) parentObj[d.name] = isPresenceDecl(el, d) ? el.hasAttribute(d.attr) : pass.resolveDefault(el, d);
+          if (!Object.prototype.hasOwnProperty.call(parentObj, d.name)) parentObj[d.name] = isPresenceDecl(el, d) ? el.hasAttribute(d.attr) : pass.resolveDefault(el, d);
         }
         pass.deferredDetails.push({ el, parentObj, ctx });
       }
@@ -3666,6 +3721,38 @@ ${src}` : `"use strict"; return (${src});`;
     }
     return d;
   }
+  function outerCalcGroup(groups, owner, field) {
+    for (let o = Object.getPrototypeOf(owner); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+      const g = groups.get(o);
+      if (g && g.names.has(field)) return g;
+      if (Object.prototype.hasOwnProperty.call(o, field)) return null;
+    }
+    return null;
+  }
+  function orderGroups(groups) {
+    const list = [...groups.values()].sort((a, b) => depth(b.ownerEl) - depth(a.ownerEl));
+    const needs = /* @__PURE__ */ new Map();
+    for (const [owner, g] of groups) {
+      for (const c of g.list) {
+        for (const dep of c.entry.deps.state) {
+          if (g.names.has(dep)) continue;
+          const src = outerCalcGroup(groups, owner, dep);
+          if (src) (needs.get(g) || needs.set(g, /* @__PURE__ */ new Set()).get(g)).add(src);
+        }
+      }
+    }
+    if (!needs.size) return list;
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    const visit = (g) => {
+      if (seen.has(g)) return;
+      seen.add(g);
+      for (const d of needs.get(g) || []) visit(d);
+      out.push(g);
+    };
+    for (const g of list) visit(g);
+    return out;
+  }
   var calcFeature = {
     name: "calc",
     order: 20,
@@ -3674,7 +3761,8 @@ ${src}` : `"use strict"; return (${src});`;
     },
     collect(pass, el, plan, ctx) {
       if (!plan.calcs) return false;
-      const owner = ctx.item || ctx.state;
+      if (ctx.view && ctx.owner) for (const def of plan.calcs) ctx.owner[def.name] = void 0;
+      const owner = ctx.owner || ctx.item || ctx.state;
       for (const def of plan.calcs) pass.calcs.push({ owner, ownerEl: ctx.ownerEl, name: def.name, entry: def.entry, def, el, ctx });
     },
     compute(pass) {
@@ -3683,12 +3771,13 @@ ${src}` : `"use strict"; return (${src});`;
       for (const c of pass.calcs) {
         let g = groups.get(c.owner);
         if (!g) {
-          g = { ownerEl: c.ownerEl, list: [] };
+          g = { ownerEl: c.ownerEl, list: [], names: /* @__PURE__ */ new Set() };
           groups.set(c.owner, g);
         }
         g.list.push(c);
+        g.names.add(c.name);
       }
-      const ordered = [...groups.values()].sort((a, b) => depth(b.ownerEl) - depth(a.ownerEl));
+      const ordered = orderGroups(groups);
       for (const g of ordered) {
         let sorted;
         try {
@@ -3811,9 +3900,17 @@ ${src}` : `"use strict"; return (${src});`;
     drainPlans();
     keys.forEach((k, i) => {
       const rowEl = next.get(k);
-      const rctx = { root: ctx.root, state: ctx.state, item: list[i], ownerEl: rowEl, projection: false, view: true };
-      pass.collectEl(rowEl, planOf(rowEl), rctx);
-      pass.walkScope(rowEl, {}, rctx);
+      const plan = planOf(rowEl);
+      const state = plan.scope ? Object.create(ctx.state) : ctx.state;
+      const rctx = { root: ctx.root, state, item: list[i], ownerEl: rowEl, projection: false, view: true };
+      if (plan.scope) {
+        pass.readState(rowEl, plan, state, rctx);
+        rowEl._sapScope = state;
+      } else if (rowEl._sapScope) {
+        rowEl._sapScope = null;
+      }
+      pass.collectEl(rowEl, plan, rctx);
+      pass.walkScope(rowEl, plan.scope ? state : {}, rctx);
     });
     return changes;
   }
@@ -3910,7 +4007,7 @@ ${src}` : `"use strict"; return (${src});`;
     name: "projection",
     order: 60,
     collect(pass, el, plan, ctx) {
-      if (!(plan.bind != null && (ctx.view || ctx.projection) && !isComposer(el))) return false;
+      if (!(plan.bind != null && (ctx.view && !ctx.owner || ctx.projection) && !isComposer(el))) return false;
       const field = plan.bind;
       const paints = pass.paints;
       if (!ctx.view) {

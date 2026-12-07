@@ -146,11 +146,17 @@ A declared field with no matching attribute reads its default and writes nothing
 exception: a field that a visibility verb (`show-when:` and family) reads is materialized
 into its attribute at mount if missing, so the literal comparison has something to match.
 
-`state=` is only read on a scope element: the app root, an element carrying `scope=`, an
+`state=` is only read on a scope element: the app root, an element carrying `scope`, an
 `[item]` row, or a `[detail]` panel. On a plain element it is silently ignored, which is
-the most common way a first sapjs app fails to work. Where it lands differs too: on a row
-the fields belong to `item`, and a `[detail]` panel's declarations belong to the enclosing
-scope so that the row's `set:` and the panel's key expression address one field.
+the most common way a first sapjs app fails to work. Where it lands differs too: on the
+app root or a `scope` element, the fields belong to `state`. A scope reads its own fields
+first, then the fields of every scope around it up to the app. A field in an inner scope
+with the same name hides the outer one for that part of the page. In both paints and
+click actions, `state` is the nearest scope. On an `[item]` row, `state=` fields belong
+to `item`, which is always the nearest row through any number of scopes inside that row.
+A row is not a scope for `state`: inside a row, `state` is the scope around the list, or
+a `scope` inside the row. A `[detail]` panel's `state=` declarations belong to the
+enclosing scope so that the row's `set:` and the panel's key expression address one field.
 
 ```html
 <div state="n:num=5"></div>              <!-- ignored: no scope here -->
@@ -188,7 +194,11 @@ attribute, or `transient` on a presence field halts with `E35`. Bind the control
 
 `bind="field"` declares a field carried by a form control or a text leaf. `items="name"`
 declares a field that is an array of rows. `scope="name"` opens a nested state object read
-as `state.name` from the parent; scopes nest to any depth (`state.a.b.n`).
+as `state.name` from the parent; scopes nest to any depth (`state.a.b.n`). A bare `scope`
+attribute makes a scope with no name and adds no field to the scope around it, so the same
+markup can repeat in every row, each copy with its own state. A scope reads its own fields
+first, then the fields of every scope around it up to the app. A field in an inner scope
+with the same name hides the outer one for that part of the page.
 
 `sap-ignore` on any element makes it and its subtree invisible to sapjs: the pass never
 walks into it, the linter skips it whole, and mutations inside it schedule nothing. This is
@@ -605,7 +615,13 @@ a sorted, filtered or grouped copy of those records, without changing them:
   root) and placed after it in array order.
 - Rows are matched by `key="expr"`, default `item.$key`. A reorder moves the existing rows,
   so focus and scroll inside them survive.
-- Inside a row, `item` is the array element and `state` is the container's scope.
+- Inside a row, `item` is the array element, and `state` in both paints and click actions
+  is the nearest scope: the scope around the list, or a `scope` on or inside the row. A
+  bare `scope` on the `<template>` root element gives every drawn row its own state. Its
+  `state=` fields live on the row element; declare them `:transient` to keep them out of
+  the file. They follow the row through a reorder and end when the row leaves the list,
+  and a `bind` in such a row still edits the record as before. A `bind` inside a `scope`
+  that sits inside the row belongs to that scope.
 - **A row that stands for a record is editable.** When the element is a row of an `items=`
   list, a `bind` or `set:` for a field that record owns (through `bind`, `state=` or
   `items=`) reads from the record and writes through to it. Any other field resolves where

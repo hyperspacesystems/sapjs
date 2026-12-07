@@ -6,7 +6,7 @@
 import {
   nearestScopeEl, nearestItemEl, isInsideDetail, ownedBind, rowsOf,
   resolveListEl, walkOwned, parseStateDecl, nearestViewRow, isComposer, ownsField,
-  writeDeclared, writeTransient,
+  writeDeclared, writeTransient, nearestPlainScope,
 } from "./dom.js";
 import { carrierFor } from "./carrier.js";
 import { mayWriteRecord, modeSession, platformConsent } from "./platform.js";
@@ -50,7 +50,9 @@ export function createActions(runtime, accessor) {
       const itemEl = nearestItemEl(el);
       if (itemEl && itemEl.hasAttribute("item")) item = itemEl._sapScope || null;
     }
-    const scopeEl = nearestScopeEl(el) || appRec.root;
+    // state is the nearest scope that is not a saved row, the same one a paint reads.
+    let scopeEl = nearestScopeEl(el) || appRec.root;
+    while (scopeEl !== appRec.root && scopeEl.hasAttribute("item")) scopeEl = nearestScopeEl(scopeEl.parentElement) || appRec.root;
     const state = scopeEl._sapScope || appRec._state || {};
     return { state, item, el, root: appRec._state || {} };
   }
@@ -171,13 +173,14 @@ export function createActions(runtime, accessor) {
     if (f && typeof f.focus === "function") f.focus();
   }
 
+  // Remove, add and move act on the row; reset acts on the nearest scope.
   function runAction(actionEl, appRec) {
     gateThenRun(actionEl, appRec, () => {
-      const proxy = Sap(actionEl);
+      const proxy = accessor.rowProxy(actionEl);
       for (const a of [...actionEl.attributes]) {
         const n = a.name;
         if (n === "trigger-remove") proxy && proxy.$remove();
-        else if (n === "trigger-reset") proxy && proxy.$reset();
+        else if (n === "trigger-reset") { const own = Sap(actionEl); own && own.$reset(); }
         else if (n === "trigger-add") {
           const row = proxy && proxy.$add(a.value);
           if (row) focusFirstEditable(row.$el);
@@ -212,7 +215,7 @@ export function createActions(runtime, accessor) {
   // the template, copy each of the form's bound controls into the new row's
   // field of the same name, clear the form, and refocus for rapid entry.
   function addFromForm(formEl, appRec, listName) {
-    const proxy = Sap(formEl);
+    const proxy = accessor.rowProxy(formEl);
     if (!proxy) return;
     const newRow = proxy.$add(listName);
     if (!newRow) return;
@@ -273,6 +276,8 @@ export function createActions(runtime, accessor) {
   function routeInput(t, appRec) {
     const composer = t.hasAttribute("bind") && isComposer(t);
     if (!composer && t.hasAttribute("bind") && nearestViewRow(t)) {
+      const own = nearestPlainScope(t);
+      if (own && !own._sapEachRow) return false; // a scope inside the row owns its binds
       const field = t.getAttribute("bind");
       const target = t._sapViewBind ? accessor.writeTargetFor(t, field) : null;
       if (target) target[field] = carrierFor(t).read();

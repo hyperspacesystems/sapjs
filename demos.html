@@ -894,6 +894,46 @@
       </main>
     </script>
   </div>
+
+  <!-- ROW WIDGETS / NESTED SCOPES -->
+  <div class="demo" data-demo="row-widgets">
+    <div class="demo-head">
+      <h3>Row state with bare <code>scope</code></h3>
+      <p>Click More on any row. Bare <code>scope</code> gives each copy its own <code>state=</code> and <code>bind</code> fields. <code>:transient</code> keeps the open state out of the file.</p>
+    </div>
+    <div class="demo-grid">
+      <div class="live"></div>
+      <pre class="code"></pre>
+    </div>
+    <code class="greenline"></code>
+    <script type="text/html">
+      <main sap>
+        <ul items="steps" style="list-style:none; padding:0; margin:0">
+          <li item data-id="s-declare">
+            <strong bind="step">Declare state</strong>
+            <span scope state="more:bool:transient">
+              <span class="pill" set:more="!state.more" text="state.more ? 'Less' : 'More'">More</span>
+              <em show="state.more" hidden>Every field lives in an attribute.</em>
+            </span>
+          </li>
+          <li item data-id="s-bind">
+            <strong bind="step">Bind controls</strong>
+            <span scope state="more:bool:transient">
+              <span class="pill" set:more="!state.more" text="state.more ? 'Less' : 'More'">More</span>
+              <em show="state.more" hidden>The control is the contract.</em>
+            </span>
+          </li>
+          <li item data-id="s-paint">
+            <strong bind="step">Paint</strong>
+            <span scope state="more:bool:transient">
+              <span class="pill" set:more="!state.more" text="state.more ? 'Less' : 'More'">More</span>
+              <em show="state.more" hidden>A paint writes only what changed.</em>
+            </span>
+          </li>
+        </ul>
+      </main>
+    </script>
+  </div>
 </section>
 
 <!-- WRITING STATE -->

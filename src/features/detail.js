@@ -97,7 +97,7 @@ export const detailFeature = {
   boundary: {
     detail(pass, el, plan, parentObj, ctx) {
       for (const d of parseStateDecl(el.getAttribute("state") || "")) {
-        if (!(d.name in parentObj)) parentObj[d.name] = isPresenceDecl(el, d) ? el.hasAttribute(d.attr) : pass.resolveDefault(el, d);
+        if (!Object.prototype.hasOwnProperty.call(parentObj, d.name)) parentObj[d.name] = isPresenceDecl(el, d) ? el.hasAttribute(d.attr) : pass.resolveDefault(el, d);
       }
       pass.deferredDetails.push({ el, parentObj, ctx });
     },

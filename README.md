@@ -116,7 +116,7 @@ The form's input is named `title`, the same as the row's field. On Enter, `trigg
 
 **One write path, three steps.** A write (1) sets the control's live value, (2) mirrors it into a serializable attribute so view-source and save reflect it, then (3) fires synthetic `input` + `change` events. Because a programmatic write looks exactly like typing, autosave, undo, and recompute all observe it the same way. Two consequences follow: paints write silently (no event, to avoid feedback loops), and undo/redo replay needs the Hyperclay bridge, since replaying an attribute fires no event.
 
-**Scopes and rows.** `sap`, `scope=`, `items=`/`item`, and `detail=` are the boundaries that form the state tree. A field belongs to its nearest enclosing scope, and to the **row** object when it sits inside an `[item]`, so the same `bind="title"` lands in a different owner depending on nesting. `scope="cart"` reads as `state.cart.field`; `root` always points at the app scope.
+**Scopes and rows.** `sap`, `scope`, `items=`/`item`, and `detail=` are the boundaries that form the state tree. A `bind` or `calc:` belongs to its nearest scope or row, including when a `scope` sits inside a row. A write (`set:`, `bind`, or `Sap(el).field = value`) goes to the nearest scope or row that binds or declares the field. A scope reads its own fields first, then the fields of every scope around it up to the app. A field in an inner scope with the same name hides the outer one for that part of the page. In both paints and click actions, `state` is the nearest scope. A row is not a scope for `state`: inside a row, `state` is the scope around the list, or a scope inside the row. `item` is always the nearest row, through any number of scopes inside that row. `root` is always the app scope. `Sap(el)` returns the nearest scope or row, so a scope inside a row is returned instead of the row. `Sap(el.closest("[item]"))` still reaches the row. `scope="cart"` is read from the parent as `state.cart`. A bare `scope` makes a scope with no name and adds no field to the scope around it.
 
 ---
 
@@ -128,7 +128,7 @@ The form's input is named `title`, the same as the row's field. On Enter, `trigg
 <main sap state="filter=all step:num=1 done:bool">
 ```
 
-`state=` declares attribute-carried fields on a scope. Bare = string, `:num` = number, `:bool` = boolean, `name=value` = default. `bind` declares a field carried by a control. `items` declares a field that is an array of rows. `scope="name"` nests a child state object readable as `state.name`.
+`state=` declares attribute-carried fields on a scope. Bare = string, `:num` = number, `:bool` = boolean, `name=value` = default. `bind` declares a field carried by a control. `items` declares a field that is an array of rows. `scope="name"` nests a child state object readable as `state.name`. A bare `scope` attribute makes a scope with no name and adds no field to the scope around it, so the same markup can repeat in every row with its own state.
 
 ### `bind` — two-way, by control type
 
@@ -306,7 +306,7 @@ An `items=` list placed inside a `detail=` panel is a mount error (`E17`). A nes
 
 - One row per array element, cloned from the container's `<template>` (exactly one element root) and placed after it in array order.
 - Rows are matched by key, `key="expr"`, default `item.$key`. A reorder moves the existing rows, so focus and scroll inside them survive. Nothing is rebuilt with `innerHTML`.
-- Inside a row, `item` is the element and `state` is the container's scope. Paints, `show`, `effect` and actions work. When the row stands for a record, a `bind` or `set:` for a field the record owns reads from it and writes through to it; any other field resolves where the list is drawn, and a `bind` that matches neither is `E43`. Controls inside a `<form trigger-add>` are composers and are never painted over. `calc:` inside rows is not evaluated.
+- Inside a row, `item` is the array element, and `state` in both paints and click actions is the nearest scope: the scope around the list, or a `scope` on or inside the row. Paints, `show`, `effect` and actions work. When the row stands for a record, a `bind` or `set:` for a field the record owns reads from it and writes through to it; any other field resolves where the list is drawn, and a `bind` that matches neither is `E43`. A bare `scope` on the `<template>` root gives every drawn row its own state: its `state=` fields live on the row element (declare them `:transient` to keep them out of the file), follow the row through a reorder, and end when the row leaves the list. A `bind` in such a row still edits the record. A `bind` inside a `scope` that sits inside the row belongs to that scope. Controls inside a `<form trigger-add>` are composers and are never painted over. `calc:` inside rows is not evaluated.
 - A `detail=` panel inside a row is not supported: it never resolves. Put the panel outside the list and key it on the row instead.
 - When the element is a row from an `items=` list, actions reach that record: `trigger-remove` removes it, `Sap(el)` returns its proxy.
 - Rows carry `clay="editor-ui"` and `data-key`, so ClayJS keeps them out of saves and live sync. They never count as mount writes.

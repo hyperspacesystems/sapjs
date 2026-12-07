@@ -65,6 +65,22 @@ describe("every demo mounts GREEN on the real engine (the page's own gate)", () 
   });
 });
 
+describe("nested scopes: a widget with its own state inside every saved row", () => {
+  test("each row's toggle opens only its own panel and writes nothing to the file", async () => {
+    // Fails if a scope inside a row resolves to the row: the write then lands on the app root and no panel opens.
+    const { root } = mountDemo("row-widgets");
+    expect(Sap.status().apps[0].mountWrites).toBe(0);
+    const panels = () => [...root.querySelectorAll("em")].map((e) => e.hidden);
+    expect(panels()).toEqual([true, true, true]);
+    root.querySelectorAll(".pill")[1].click();
+    await flush();
+    expect(panels()).toEqual([true, false, true]);
+    expect(root.querySelectorAll(".pill")[1].textContent).toBe("Less");
+    expect(root.outerHTML).not.toMatch(/\smore=/);
+    expect(Sap.report().errors).toEqual([]);
+  });
+});
+
 describe("Persistence — transient state never serializes into the saved file", () => {
   test("transient control values are stripped; a Sap(el) write mirrors a persisted field", async () => {
     const { root } = mountDemo("transient-savedhtml");

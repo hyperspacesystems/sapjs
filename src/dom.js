@@ -74,6 +74,17 @@ export function nearestViewRow(el) {
   return null;
 }
 
+// The scope= element el reads its state from first, when no saved row, detail panel or
+// app root sits between them. The root of an each= row counts when it carries scope.
+export function nearestPlainScope(el) {
+  for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+    if (cur.hasAttribute("item") || cur.hasAttribute("sap") || cur.hasAttribute("detail")) return null;
+    if (cur.hasAttribute("scope")) return cur;
+    if (cur._sapEachRow) return null;
+  }
+  return null;
+}
+
 export function nearestAppEl(el) {
   let cur = el;
   while (cur) {
