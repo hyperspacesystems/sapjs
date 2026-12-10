@@ -27,6 +27,8 @@ import { addFullDebug } from "./debug-full.js";
 import { registerFullFeatures } from "./features/index.js";
 import { sources, mounts, connectSources, stopAll, stopDetached } from "./features/sources.js";
 import { paintAtRest, forgetRest } from "./at-rest.js";
+import { setChangeRouter } from "./mutation-bridge.js";
+import { createEditableText } from "./editable-text.js";
 
 registerFullFeatures();
 
@@ -53,6 +55,7 @@ const { Sap, mountAll, mount, runtime } = createSap({
     const input = createInput(runtime);
     const actions = createActions(runtime, accessor);
     input.addRouter(actions.routeInput);
+    setChangeRouter(createEditableText(accessor));
     input.install(doc);
     actions.install(doc);
   },

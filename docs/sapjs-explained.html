@@ -1535,6 +1535,10 @@ ${src}` : `"use strict"; return (${src});`;
   var remount = null;
   var installed = false;
   var lateHubListener = null;
+  var changeRouter = null;
+  function setChangeRouter(fn) {
+    changeRouter = fn;
+  }
   function hubSource(M) {
     let unsub = null;
     return {
@@ -1659,7 +1663,10 @@ ${src}` : `"use strict"; return (${src});`;
       if (pausing) queueMicrotask(mountFound);
       else mountFound();
     }
-    for (const [app, list] of affected) if (app.root.isConnected) runtime2.schedule(app, "mutation", list);
+    for (const [app, list] of affected) if (app.root.isConnected) {
+      changeRouter?.(app, list);
+      runtime2.schedule(app, "mutation", list);
+    }
   }
   function mountFound() {
     const mount2 = remount;
@@ -5353,6 +5360,40 @@ ${src}` : `"use strict"; return (${src});`;
     for (const f of [detailFeature, calcFeature, useFeature, eachFeature, effectFeature, validationFeature, projectionFeature, sourcesFeature, restFeature]) registerFeature(f);
   }
 
+  // src/editable-text.js
+  var FIELD = /^\s*(item|state|root)\.([A-Za-z_$][\w$]*)\s*$/;
+  function isEditable(el) {
+    if (typeof el.isContentEditable === "boolean") return el.isContentEditable;
+    const host2 = el.closest("[contenteditable]");
+    return !!host2 && host2.getAttribute("contenteditable") !== "false";
+  }
+  function editedField(el) {
+    const paintEl = el && el.closest ? el.closest("[text]") : null;
+    if (!paintEl || !isEditable(paintEl)) return null;
+    const paint = (planOf(paintEl).paints || []).find((p) => p.kind === "text" && p.fmt == null);
+    const m = paint && FIELD.exec(paint.entry.src);
+    return m ? { el: paintEl, scope: m[1], name: m[2] } : null;
+  }
+  function createEditableText(accessor) {
+    return function routeChanges(app, changes) {
+      const done = /* @__PURE__ */ new Set();
+      for (const c of changes) {
+        if (c.type !== "characterData") continue;
+        const field = editedField(c.element);
+        if (!field || done.has(field.el) || !app.root.contains(field.el)) continue;
+        done.add(field.el);
+        if (!mayWriteRecord(field.el)) continue;
+        const value = field.el.textContent;
+        if (field.scope === "item") {
+          const record = accessor.rowProxy(field.el);
+          if (record && record[field.name] !== value) record[field.name] = value;
+        } else {
+          accessor.writeField(field.scope === "root" ? app.root : field.el, app, field.name, value);
+        }
+      }
+    };
+  }
+
   // src/sap.js
   registerFullFeatures();
   addLintCheck((el, halt, claimed) => {
@@ -5376,6 +5417,7 @@ ${src}` : `"use strict"; return (${src});`;
       const input = createInput(runtime2);
       const actions = createActions(runtime2, accessor);
       input.addRouter(actions.routeInput);
+      setChangeRouter(createEditableText(accessor));
       input.install(doc);
       actions.install(doc);
     }

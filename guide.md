@@ -185,6 +185,8 @@ A text leaf is an element with no child elements, such as the `<span bind="title
 
 `bind` reads and writes a text leaf's text, but it does not make the text editable. Typing in place needs `contenteditable` on the leaf. Under ClayJS, write a saved leaf as `<span bind="title" editmode:contenteditable inert-contenteditable="plaintext-only">`, which becomes editable in edit mode only. Inside a `<template>`, write `editmode:contenteditable contenteditable="plaintext-only"` instead, because the edit-mode transform does not reach template content (ClayJS guide 3.9).
 
+To edit a field in a second place, make a paint of it editable instead of binding it twice. A `text=` paint that is editable and shows one field as it is, such as `<h2 text="item.title" editable="plain">`, writes what the person types back to that field, so the bound leaf and every other paint of it follow as they type. Only a bare `item.NAME`, `state.NAME` or `root.NAME` writes back. A paint of any other expression, or with a format (`text:FORMAT`), is repainted from the field. This needs full SapJS (`sap.js`). Two `bind` elements for one field save two copies that drift apart.
+
 Three terms appear in the rules below:
 
 - `Sap(el)` returns a proxy for the nearest scope or record, up to the app root. A `scope` element inside a record is nearer than the record, so `Sap(el)` returns that scope. `Sap(el.closest("[item]"))` still reaches the record.

@@ -31,6 +31,11 @@ let pausing = 0; // above zero while a pass is under way, its start included
 let remount = null; // the mount of a root found while a pass was starting, until it runs
 let installed = false;
 let lateHubListener = null;
+let changeRouter = null; // full SapJS: fn(app, changes), called before the changes schedule a pass
+
+export function setChangeRouter(fn) {
+  changeRouter = fn;
+}
 
 function hubSource(M) {
   let unsub = null;
@@ -157,7 +162,10 @@ function scheduleAffectedApps(runtime, changes) {
     if (pausing) queueMicrotask(mountFound);
     else mountFound();
   }
-  for (const [app, list] of affected) if (app.root.isConnected) runtime.schedule(app, "mutation", list);
+  for (const [app, list] of affected) if (app.root.isConnected) {
+    changeRouter?.(app, list);
+    runtime.schedule(app, "mutation", list);
+  }
 }
 
 function mountFound() {

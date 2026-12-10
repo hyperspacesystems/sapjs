@@ -1332,6 +1332,7 @@ ${src}` : `"use strict"; return (${src});`;
   var remount = null;
   var installed = false;
   var lateHubListener = null;
+  var changeRouter = null;
   function hubSource(M) {
     let unsub = null;
     return {
@@ -1456,7 +1457,10 @@ ${src}` : `"use strict"; return (${src});`;
       if (pausing) queueMicrotask(mountFound);
       else mountFound();
     }
-    for (const [app, list] of affected) if (app.root.isConnected) runtime2.schedule(app, "mutation", list);
+    for (const [app, list] of affected) if (app.root.isConnected) {
+      changeRouter?.(app, list);
+      runtime2.schedule(app, "mutation", list);
+    }
   }
   function mountFound() {
     const mount2 = remount;
