@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.0] - 2026-12-09
+
+### Added
+- A `text=` paint of a plain `item.`, `state.` or `root.` field that the person can edit now writes their typing back to that field, so a second editable view of a field stays in sync without a second bind.
+
+
 ## [0.5.2] - 2026-10-17
 
 ### Changed
