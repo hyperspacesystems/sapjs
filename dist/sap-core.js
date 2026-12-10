@@ -2329,7 +2329,7 @@ ${src}` : `"use strict"; return (${src});`;
   }
 
   // src/version.js
-  var VERSION = "0.12.0";
+  var VERSION = "0.13.0";
 
   // src/plugin-manifest.js
   var PLUGIN_API = 1;
