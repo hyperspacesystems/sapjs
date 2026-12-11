@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.13.1] - 2026-12-11
+
+### Fixed
+- An `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template now reports `E61`, so a missing binding shows up while you build the page.
+
 ## [Unreleased]
 
 ### Fixed
