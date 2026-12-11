@@ -186,7 +186,7 @@ function keptInside(el, all, rowRoot = null) {
   if (saves(parseStateDecl(el.getAttribute("state") || ""))) return "declares saved fields; mark them :transient or declare them on the template";
   if (el.hasAttribute("persist")) return "has persist";
   const ce = el.getAttribute("contenteditable");
-  if (((ce !== null && ce !== "false") || el.hasAttribute("edit-mode-contenteditable")) && !el.hasAttribute("bind")) return "is editable text with no bind";
+  if (((ce !== null && ce !== "false") || el.hasAttribute("editmode:contenteditable")) && !el.hasAttribute("bind")) return "is editable text with no bind";
   if (isUseHost(el)) {
     // A field given by bind: is saved in the field around the host, and one given by
     // with: is never written: neither keeps a value in the host.

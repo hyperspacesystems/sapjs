@@ -170,6 +170,7 @@ describe("named templates: review fixes", () => {
       `<template name="card"><div><p scope><input bind="note"></p></div></template>`,
       `<template name="card"><div><textarea persist></textarea></div></template>`,
       `<template name="card"><div><p contenteditable>x</p></div></template>`,
+      `<template name="card"><div><p editmode:contenteditable inert-contenteditable="true">x</p></div></template>`,
     ];
     for (const c of cases) {
       const root = mount(`<main sap>${c}<section use="card"></section></main>`);

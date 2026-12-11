@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- An `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template now reports `E61`. The check looked for a misspelled `edit-mode-contenteditable`, so the owner could type into the row and lose the text when the row was drawn again.
+
 ## [0.13.0] - 2026-12-09
 
 ### Added
