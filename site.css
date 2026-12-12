@@ -56,6 +56,15 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
   .site-nav .nav-inner { padding: 10px 16px; gap: 16px; }
   .site-nav nav { gap: 16px; }
 }
+.site-nav .nav-toggle { display: none; }
+.site-nav .nav-toggle svg { display: block; width: 15px; height: 15px; }
+@media (max-width: 520px) {
+  .site-nav[data-menu] .nav-inner { flex-wrap: wrap; gap: 8px 16px; }
+  .site-nav[data-menu] .nav-toggle { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; min-height: 40px; padding: 0 13px; border: 1px solid var(--rule); border-radius: 999px; background: transparent; color: var(--ink); font: 500 14px/1 var(--sans-ui); cursor: pointer; }
+  .site-nav[data-menu] nav { display: none; flex: 0 0 100%; flex-direction: column; gap: 0; margin-left: 0; padding: 4px 0; overflow: visible; border-top: 1px solid var(--rule); }
+  .site-nav[data-menu][data-open] nav { display: flex; }
+  .site-nav[data-menu] nav a { padding: 13px 0; }
+}
 
 .token.comment, .token.prolog, .token.doctype, .token.cdata { color: var(--ink-3); font-style: italic; }
 .token.punctuation { color: var(--ink-3); }
