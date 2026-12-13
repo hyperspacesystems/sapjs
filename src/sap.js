@@ -88,7 +88,9 @@ for (const name of ["_reset", "unmount"]) {
 }
 
 const prior = typeof window !== "undefined" ? window.Sap : null;
-if (prior && prior !== Sap && prior.core && typeof prior.unmount === "function") prior.unmount();
+// A page that runs this file again (a mode switch that loads its scripts anew) hands the
+// page to the newest copy, so one engine paints and runs each source.
+if (prior && prior !== Sap && typeof prior.unmount === "function") prior.unmount();
 
 autoMount(mountAll);
 

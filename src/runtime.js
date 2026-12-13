@@ -164,6 +164,8 @@ export function createSap({ createAccessor, installInput, debugExtras }) {
   // owns no app, so they find nothing to schedule.
   Sap.unmount = function unmount() {
     disabled = true;
+    // A pass already queued for one of these apps would start its sources again.
+    for (const app of order) app.halted = true;
     registry.clear();
     order.length = 0;
     resetMutationBridge();

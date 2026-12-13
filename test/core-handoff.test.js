@@ -37,6 +37,29 @@ test("full sapjs takes over from the core, with one engine left", () => {
   expect(document.querySelector("output").textContent).toBe("7");
 });
 
+test("full sapjs loaded again takes over from the copy before it, and a people source runs once", () => {
+  jest.useFakeTimers();
+  try {
+    window.clay = { people: { list: () => [{ id: "aaaaaaaa1", name: "Ada", initials: "A", color: 1 }] } };
+    document.body.innerHTML = `<main sap from:people="people()"><output text="root.people.length">0</output></main>`;
+    const err = jest.spyOn(console, "error").mockImplementation(() => {});
+    run(dist("sap.js"));
+    const first = window.Sap;
+    run(dist("sap.js"));
+    const second = window.Sap;
+    expect(second).not.toBe(first);
+    expect(first._registry.size).toBe(0);
+    expect(second._registry.size).toBe(1);
+    document.dispatchEvent(new Event("clay:people"));
+    jest.advanceTimersByTime(100);
+    second.flush();
+    expect(err.mock.calls.some((c) => String(c[0]).includes("E26"))).toBe(false);
+    expect(document.querySelector("output").textContent).toBe("1");
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test("the core leaves a page that already has full sapjs alone", () => {
   const engines = [];
   window.clay = { derived: { register: (fn) => { engines.push(fn); return () => {}; } } };

@@ -2738,6 +2738,7 @@ ${src}` : `"use strict"; return (${src});`;
     };
     Sap2.unmount = function unmount() {
       disabled = true;
+      for (const app of order) app.halted = true;
       registry.clear();
       order.length = 0;
       resetMutationBridge();

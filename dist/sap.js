@@ -2934,6 +2934,7 @@ ${src}` : `"use strict"; return (${src});`;
     };
     Sap2.unmount = function unmount() {
       disabled = true;
+      for (const app of order) app.halted = true;
       registry.clear();
       order.length = 0;
       resetMutationBridge();
@@ -5496,7 +5497,7 @@ ${src}` : `"use strict"; return (${src});`;
     };
   }
   var prior = typeof window !== "undefined" ? window.Sap : null;
-  if (prior && prior !== Sap && prior.core && typeof prior.unmount === "function") prior.unmount();
+  if (prior && prior !== Sap && typeof prior.unmount === "function") prior.unmount();
   autoMount(mountAll);
   if (typeof window !== "undefined") window.Sap = Sap;
   var sap_default = Sap;
