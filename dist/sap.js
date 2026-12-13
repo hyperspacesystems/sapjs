@@ -3767,18 +3767,21 @@ ${src}` : `"use strict"; return (${src});`;
       start(push) {
         if (day) {
           let id2;
+          let stopped = false;
           const arm = () => {
             id2 = setTimeout(() => {
               push(read());
-              arm();
+              if (!stopped) arm();
             }, Math.max(1e3, nextDay(Date.now()) - Date.now() + 50));
           };
           const seen = () => {
             if (document.visibilityState === "visible") push(read());
           };
+          push(read());
           arm();
           document.addEventListener("visibilitychange", seen);
           return () => {
+            stopped = true;
             clearTimeout(id2);
             document.removeEventListener("visibilitychange", seen);
           };
@@ -3806,8 +3809,19 @@ ${src}` : `"use strict"; return (${src});`;
       }
     };
   }
-  sources.me = () => personSource(() => capability("me") || null, null);
-  sources.people = () => personSource(() => capability("people")?.list?.() || [], []);
+  var warnedNoPeople = false;
+  function warnWithoutPeople() {
+    if (warnedNoPeople || typeof window === "undefined" || !window.clay || capability("people")) return;
+    warnedNoPeople = true;
+    console.warn("Sap: me() and people() read ClayJS's people plugin, and this page does not load it. Add people to the plugins in the clay.js script tag.");
+  }
+  function peopleSource(read, rest) {
+    if (typeof window !== "undefined") window.clay?.ready?.then?.(warnWithoutPeople, () => {
+    });
+    return personSource(read, rest);
+  }
+  sources.me = () => peopleSource(() => capability("me") || null, null);
+  sources.people = () => peopleSource(() => capability("people")?.list?.() || [], []);
   sources.task = (input, fn, initial = null, opts = {}) => {
     const idle = input == null || input === false || input === "";
     if (idle) return { initial: { data: initial, waiting: false, error: null } };
@@ -5125,7 +5139,7 @@ ${src}` : `"use strict"; return (${src});`;
     } else if (el.localName === "input" && CHOICE.test(el.type)) el.checked = el.defaultChecked;
     else if (el.localName === "input" || el.localName === "textarea") el.value = el.defaultValue;
   }
-  var KEPT = '[sap-ignore],template,[template],[cms-template],[clay~="freeze"]';
+  var KEPT = '[sap-ignore],template,[template],[cms-template],[clay~="freeze"],[freeze],[save-freeze]';
   var kept2 = (el) => !!el.closest(KEPT) || !!insideClosedBoundary(el);
   function blankControl(el) {
     if (el.localName === "textarea") el.textContent = "";

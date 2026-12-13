@@ -40,7 +40,7 @@ function resetControl(el) {
 }
 
 // Parts of an app the pass never paints: kept exactly as the copy holds them.
-const KEPT = '[sap-ignore],template,[template],[cms-template],[clay~="freeze"]';
+const KEPT = '[sap-ignore],template,[template],[cms-template],[clay~="freeze"],[freeze],[save-freeze]';
 export const kept = (el) => !!el.closest(KEPT) || !!insideClosedBoundary(el);
 
 // What a closed detail panel shows on the copy: no control keeps the last record's value.

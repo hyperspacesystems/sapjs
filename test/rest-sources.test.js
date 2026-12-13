@@ -115,3 +115,48 @@ describe("clocks and people rest empty", () => {
     expect(root.querySelectorAll(".avatar").length).toBe(2);
   });
 });
+
+describe("review fixes", () => {
+  test("an effect on a legacy freeze or save-freeze element never draws on the copy", async () => {
+    const root = mount(`<main sap state="n:transient=1"><i freeze effect="el.textContent = 'e' + state.n">authored</i><u save-freeze effect="el.textContent = 'u' + state.n">kept</u><button set:n="2">2</button></main>`);
+    click(root.querySelector("button"));
+    await flush();
+    const copy = root.cloneNode(true);
+    copy.querySelector("i").textContent = "authored";
+    copy.querySelector("u").textContent = "kept";
+    hooks[0](copy);
+    expect(copy.querySelector("i").textContent).toBe("authored");
+    expect(copy.querySelector("u").textContent).toBe("kept");
+  });
+
+  test("now('day') in a panel opened on a later day shows that day", async () => {
+    const real = Date.now;
+    const root = mount(`<main sap state="open:bool:transient"><button set:open="true">open</button><section scope show="state.open" hidden from:today="now('day')"><b text="state.today"></b></section></main>`);
+    await flush();
+    try {
+      Date.now = () => real() + 3 * 86400000;
+      const later = new Date(Date.now());
+      const expected = `${later.getFullYear()}-${String(later.getMonth() + 1).padStart(2, "0")}-${String(later.getDate()).padStart(2, "0")}`;
+      click(root.querySelector("button"));
+      await flush();
+      expect(root.querySelector("b").textContent).toBe(expected);
+    } finally {
+      Date.now = real;
+    }
+  });
+
+  test("me() warns once when the page loads ClayJS without the people plugin", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      window.clay = { addDocumentTransform: (fn) => hooks.push(fn), ready: Promise.resolve() };
+      mount(`<main sap from:me="me()"><b text="root.me ? root.me.name : ''"></b></main>`);
+      mount(`<main sap from:people="people()"><b text="root.people.length"></b></main>`);
+      await flush();
+      await Promise.resolve();
+      const said = warn.mock.calls.filter((c) => String(c[0]).includes("people plugin"));
+      expect(said).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

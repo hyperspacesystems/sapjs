@@ -534,11 +534,15 @@ sources.now = (every = 1000, opts = {}) => {
     start(push) {
       if (day) {
         let id;
-        const arm = () => { id = setTimeout(() => { push(read()); arm(); }, Math.max(1000, nextDay(Date.now()) - Date.now() + 50)); };
+        let stopped = false;
+        // A push to an element that left the page stops the run, and a stopped run arms no next midnight.
+        const arm = () => { id = setTimeout(() => { push(read()); if (!stopped) arm(); }, Math.max(1000, nextDay(Date.now()) - Date.now() + 50)); };
         const seen = () => { if (document.visibilityState === "visible") push(read()); };
+        // A run made while its element was hidden holds the day it was made on.
+        push(read());
         arm();
         document.addEventListener("visibilitychange", seen);
-        return () => { clearTimeout(id); document.removeEventListener("visibilitychange", seen); };
+        return () => { stopped = true; clearTimeout(id); document.removeEventListener("visibilitychange", seen); };
       }
       if (!(every > 0 && every < 2 ** 31)) return null;
       const id = setInterval(() => push(Date.now()), every);
@@ -563,8 +567,18 @@ function personSource(read, rest) {
 }
 // me() is the person editing this tab, or null. people() is everyone the file names.
 // Both read empty on a saved copy: nobody is looking at it.
-sources.me = () => personSource(() => capability("me") || null, null);
-sources.people = () => personSource(() => capability("people")?.list?.() || [], []);
+let warnedNoPeople = false;
+function warnWithoutPeople() {
+  if (warnedNoPeople || typeof window === "undefined" || !window.clay || capability("people")) return;
+  warnedNoPeople = true;
+  console.warn("Sap: me() and people() read ClayJS's people plugin, and this page does not load it. Add people to the plugins in the clay.js script tag.");
+}
+function peopleSource(read, rest) {
+  if (typeof window !== "undefined") window.clay?.ready?.then?.(warnWithoutPeople, () => {});
+  return personSource(read, rest);
+}
+sources.me = () => peopleSource(() => capability("me") || null, null);
+sources.people = () => peopleSource(() => capability("people")?.list?.() || [], []);
 
 // task(input, (input, signal) => promise, initial, { debounce }) gives { data, waiting,
 // error }. It runs when input is not null, undefined, false or "". A new input aborts the
