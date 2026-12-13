@@ -564,7 +564,7 @@ function personSource(read, rest) {
 // me() is the person editing this tab, or null. people() is everyone the file names.
 // Both read empty on a saved copy: nobody is looking at it.
 sources.me = () => personSource(() => capability("me") || null, null);
-sources.people = () => personSource(() => { const p = capability("people"); return (p && typeof p.list === "function" && p.list()) || []; }, []);
+sources.people = () => personSource(() => capability("people")?.list?.() || [], []);
 
 // task(input, (input, signal) => promise, initial, { debounce }) gives { data, waiting,
 // error }. It runs when input is not null, undefined, false or "". A new input aborts the

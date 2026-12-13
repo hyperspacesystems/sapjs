@@ -3818,10 +3818,7 @@ ${src}` : `"use strict"; return (${src});`;
     };
   }
   sources.me = () => personSource(() => capability("me") || null, null);
-  sources.people = () => personSource(() => {
-    const p = capability("people");
-    return p && typeof p.list === "function" && p.list() || [];
-  }, []);
+  sources.people = () => personSource(() => capability("people")?.list?.() || [], []);
   sources.task = (input, fn, initial = null, opts = {}) => {
     const idle = input == null || input === false || input === "";
     if (idle) return { initial: { data: initial, waiting: false, error: null } };
