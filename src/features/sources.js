@@ -12,7 +12,7 @@ import { isScopeBoundary, isComposer } from "../dom.js";
 import { engineDirective } from "../registry.js";
 import { addLintSkip } from "../lint.js";
 import { handlerOwnsInside } from "../ownership.js";
-import { regionSkipsSave } from "../platform.js";
+import { regionSkipsSave, capability, MODE_CHANGED, PLATFORM_READY } from "../platform.js";
 
 engineDirective("from:", "froms", (name, src) => ({ name, src }));
 engineDirective("mount:", "mounts", (name, src) => ({ name, src: src.trim() }));
@@ -24,7 +24,6 @@ addLintSkip((el) => [...el.attributes].some((a) => a.name.startsWith("mount:")) 
 const RECIPE = Symbol("sap.source");
 // A clock: a fresh copy of it at save time shows the time of the save, which is what the
 // tab shows, so it never makes the tab differ from a fresh open.
-const CLOCK = Symbol("sap.clock");
 export const sources = Object.create(null);
 export const mounts = Object.create(null);
 let schedule = () => {};
@@ -220,7 +219,7 @@ function start(pass, f) {
   const run = f.map[f.def.name];
   if (!run) return;
   f.owner[f.def.name] = run.value;
-  if (!run.def[CLOCK] && !sameValue(run.value, run.rest)) pass.restless = true;
+  if (!sameValue(run.value, run.rest)) pass.restless = true;
 }
 
 // True when a source's arguments read a calc: or a widget input of a scope around it,
@@ -273,7 +272,7 @@ export const sourcesFeature = {
         if (!map[def.name] && !f.waits && (pass.trigger !== "rest" || pass.intakeDone)) firstRun(pass, f);
         const run = map[def.name];
         owner[def.name] = run ? run.value : undefined;
-        if (run && !run.def[CLOCK] && !sameValue(run.value, run.rest)) pass.restless = true;
+        if (run && !sameValue(run.value, run.rest)) pass.restless = true;
         pass.froms.push(f);
       }
     }
@@ -520,16 +519,52 @@ sources.storage = (key, def = "", opts = {}) => {
   };
 };
 
-// now(ms) is the time, pushed every ms milliseconds while its element is shown.
-sources.now = (ms = 1000) => ({
-  [CLOCK]: true,
-  initial: Date.now(),
-  start(push) {
-    if (!(ms > 0 && ms < 2 ** 31)) return null;
-    const id = setInterval(() => push(Date.now()), ms);
-    return () => clearInterval(id);
-  },
-});
+const nextDay = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); };
+const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+// now(ms) is the time, pushed every ms milliseconds while its element is shown, and
+// now("day") is this tab's calendar day, "YYYY-MM-DD". Both read null on a saved copy,
+// unless { rest } names another value.
+sources.now = (every = 1000, opts = {}) => {
+  const day = every === "day";
+  const read = () => (day ? isoDay(Date.now()) : Date.now());
+  return {
+    initial: read(),
+    rest: "rest" in opts ? opts.rest : null,
+    start(push) {
+      if (day) {
+        let id;
+        const arm = () => { id = setTimeout(() => { push(read()); arm(); }, Math.max(1000, nextDay(Date.now()) - Date.now() + 50)); };
+        const seen = () => { if (document.visibilityState === "visible") push(read()); };
+        arm();
+        document.addEventListener("visibilitychange", seen);
+        return () => { clearTimeout(id); document.removeEventListener("visibilitychange", seen); };
+      }
+      if (!(every > 0 && every < 2 ** 31)) return null;
+      const id = setInterval(() => push(Date.now()), every);
+      return () => clearInterval(id);
+    },
+  };
+};
+
+const PEOPLE_CHANGED = ["clay:people", ...MODE_CHANGED, ...PLATFORM_READY];
+function personSource(read, rest) {
+  return {
+    initial: read(),
+    rest,
+    start(push) {
+      let last = read();
+      push(last);
+      const on = () => { const next = read(); if (!sameValue(next, last)) push(last = next); };
+      PEOPLE_CHANGED.forEach((n) => document.addEventListener(n, on));
+      return () => PEOPLE_CHANGED.forEach((n) => document.removeEventListener(n, on));
+    },
+  };
+}
+// me() is the person editing this tab, or null. people() is everyone the file names.
+// Both read empty on a saved copy: nobody is looking at it.
+sources.me = () => personSource(() => capability("me") || null, null);
+sources.people = () => personSource(() => { const p = capability("people"); return (p && typeof p.list === "function" && p.list()) || []; }, []);
 
 // task(input, (input, signal) => promise, initial, { debounce }) gives { data, waiting,
 // error }. It runs when input is not null, undefined, false or "". A new input aborts the

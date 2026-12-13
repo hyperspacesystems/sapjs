@@ -2,6 +2,7 @@
 
 import { runWith } from "../compile.js";
 import { setBeacon, clearBeacon } from "../errors.js";
+import { kept } from "../at-rest.js";
 
 function runEffect(e, app) {
   try {
@@ -24,7 +25,6 @@ export const effectFeature = {
     for (const def of plan.effects) pass.effects.push({ def, el, ctx });
   },
   afterPaint(pass) {
-    if (pass.trigger === "rest") return;
-    for (const e of pass.effects) runEffect(e, pass.app);
+    for (const e of pass.effects) if (pass.trigger !== "rest" || !kept(e.el)) runEffect(e, pass.app);
   },
 };

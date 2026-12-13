@@ -117,6 +117,10 @@ describe("mount lint: warnings never halt", () => {
     expect(warnsFor(`<main sap state="tab=overview"><p show-when:tab="overview|pricing">hi</p></main>`)).not.toContain("W04");
   });
 
+  test("ephemeral: markers are ClayJS per-tab state, not a typo: no W03", () => {
+    expect(warnsFor(`<main sap><div ephemeral:children ephemeral:open>x</div></main>`)).not.toContain("W03");
+  });
+
   test("editmode: is a hyperclayjs platform prefix, not a typo — no W03", () => {
     expect(warnsFor(`<main sap><button editmode:onclick="doThing()">x</button></main>`)).not.toContain("W03");
   });

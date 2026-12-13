@@ -1985,7 +1985,7 @@ ${src}` : `"use strict"; return (${src});`;
 
   // src/lint.js
   var NATIVE_BOOLEAN_SET3 = new Set(NATIVE_BOOLEANS);
-  var COLON_PREFIXES = /* @__PURE__ */ new Set(["calc", "text", "attr", "class", "css", "set", "move", "sort", "option", "option-not", "show-when", "hide-when", "editmode", "viewmode"]);
+  var COLON_PREFIXES = /* @__PURE__ */ new Set(["calc", "text", "attr", "class", "css", "set", "move", "sort", "option", "option-not", "show-when", "hide-when", "editmode", "viewmode", "ephemeral"]);
   var WHEN_PREFIXES = /* @__PURE__ */ new Set(["show-when", "hide-when", "option", "option-not"]);
   var EXPR_SHAPED = /\b(?:state|item|root)\.|===|!==|&&|\|\||[()]|^\s*!/;
   var KNOWN_BARE = /* @__PURE__ */ new Set([

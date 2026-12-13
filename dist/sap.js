@@ -2180,7 +2180,7 @@ ${src}` : `"use strict"; return (${src});`;
 
   // src/lint.js
   var NATIVE_BOOLEAN_SET3 = new Set(NATIVE_BOOLEANS);
-  var COLON_PREFIXES = /* @__PURE__ */ new Set(["calc", "text", "attr", "class", "css", "set", "move", "sort", "option", "option-not", "show-when", "hide-when", "editmode", "viewmode"]);
+  var COLON_PREFIXES = /* @__PURE__ */ new Set(["calc", "text", "attr", "class", "css", "set", "move", "sort", "option", "option-not", "show-when", "hide-when", "editmode", "viewmode", "ephemeral"]);
   var WHEN_PREFIXES = /* @__PURE__ */ new Set(["show-when", "hide-when", "option", "option-not"]);
   var EXPR_SHAPED = /\b(?:state|item|root)\.|===|!==|&&|\|\||[()]|^\s*!/;
   var KNOWN_BARE = /* @__PURE__ */ new Set([
@@ -3308,7 +3308,6 @@ ${src}` : `"use strict"; return (${src});`;
   engineDirective("mount:", "mounts", (name, src) => ({ name, src: src.trim() }));
   addLintSkip((el) => [...el.attributes].some((a) => a.name.startsWith("mount:")) && handlerOwnsInside(el));
   var RECIPE = Symbol("sap.source");
-  var CLOCK = Symbol("sap.clock");
   var sources = /* @__PURE__ */ Object.create(null);
   var mounts = /* @__PURE__ */ Object.create(null);
   var schedule = () => {
@@ -3471,7 +3470,7 @@ ${src}` : `"use strict"; return (${src});`;
     const run2 = f.map[f.def.name];
     if (!run2) return;
     f.owner[f.def.name] = run2.value;
-    if (!run2.def[CLOCK] && !sameValue(run2.value, run2.rest)) pass.restless = true;
+    if (!sameValue(run2.value, run2.rest)) pass.restless = true;
   }
   function readsCalc(pass, def, ctx, plan) {
     let deps;
@@ -3516,7 +3515,7 @@ ${src}` : `"use strict"; return (${src});`;
           if (!map[def.name] && !f.waits && (pass.trigger !== "rest" || pass.intakeDone)) firstRun(pass, f);
           const run2 = map[def.name];
           owner[def.name] = run2 ? run2.value : void 0;
-          if (run2 && !run2.def[CLOCK] && !sameValue(run2.value, run2.rest)) pass.restless = true;
+          if (run2 && !sameValue(run2.value, run2.rest)) pass.restless = true;
           pass.froms.push(f);
         }
       }
@@ -3751,15 +3750,67 @@ ${src}` : `"use strict"; return (${src});`;
       }
     };
   };
-  sources.now = (ms = 1e3) => ({
-    [CLOCK]: true,
-    initial: Date.now(),
-    start(push) {
-      if (!(ms > 0 && ms < 2 ** 31)) return null;
-      const id = setInterval(() => push(Date.now()), ms);
-      return () => clearInterval(id);
-    }
-  });
+  var nextDay = (t) => {
+    const d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+  };
+  var isoDay = (t) => {
+    const d = new Date(t);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  sources.now = (every = 1e3, opts = {}) => {
+    const day = every === "day";
+    const read = () => day ? isoDay(Date.now()) : Date.now();
+    return {
+      initial: read(),
+      rest: "rest" in opts ? opts.rest : null,
+      start(push) {
+        if (day) {
+          let id2;
+          const arm = () => {
+            id2 = setTimeout(() => {
+              push(read());
+              arm();
+            }, Math.max(1e3, nextDay(Date.now()) - Date.now() + 50));
+          };
+          const seen = () => {
+            if (document.visibilityState === "visible") push(read());
+          };
+          arm();
+          document.addEventListener("visibilitychange", seen);
+          return () => {
+            clearTimeout(id2);
+            document.removeEventListener("visibilitychange", seen);
+          };
+        }
+        if (!(every > 0 && every < 2 ** 31)) return null;
+        const id = setInterval(() => push(Date.now()), every);
+        return () => clearInterval(id);
+      }
+    };
+  };
+  var PEOPLE_CHANGED = ["clay:people", ...MODE_CHANGED, ...PLATFORM_READY];
+  function personSource(read, rest) {
+    return {
+      initial: read(),
+      rest,
+      start(push) {
+        let last = read();
+        push(last);
+        const on = () => {
+          const next = read();
+          if (!sameValue(next, last)) push(last = next);
+        };
+        PEOPLE_CHANGED.forEach((n2) => document.addEventListener(n2, on));
+        return () => PEOPLE_CHANGED.forEach((n2) => document.removeEventListener(n2, on));
+      }
+    };
+  }
+  sources.me = () => personSource(() => capability("me") || null, null);
+  sources.people = () => personSource(() => {
+    const p = capability("people");
+    return p && typeof p.list === "function" && p.list() || [];
+  }, []);
   sources.task = (input, fn, initial = null, opts = {}) => {
     const idle = input == null || input === false || input === "";
     if (idle) return { initial: { data: initial, waiting: false, error: null } };
@@ -5056,6 +5107,109 @@ ${src}` : `"use strict"; return (${src});`;
     }
   };
 
+  // src/at-rest.js
+  var CHOICE = /^(checkbox|radio)$/;
+  function firstEnabled(el) {
+    return [...el.options].findIndex((o) => !o.disabled && !(o.parentElement && o.parentElement.localName === "optgroup" && o.parentElement.disabled));
+  }
+  function controlAtRest(el) {
+    if (el.localName === "select") {
+      if (!el.multiple && !el.querySelector("option[selected]")) return el.selectedIndex === Math.max(firstEnabled(el), 0) || el.selectedIndex === -1;
+      return [...el.options].every((o) => o.selected === o.defaultSelected);
+    }
+    if (el.localName === "input" && CHOICE.test(el.type)) return el.checked === el.defaultChecked;
+    if (el.localName === "input" || el.localName === "textarea") return el.value === el.defaultValue;
+    return true;
+  }
+  function resetControl(el) {
+    if (el.localName === "select") {
+      for (const o of el.options) o.selected = o.defaultSelected;
+      if (!el.multiple && !el.querySelector("option[selected]") && el.options.length) el.selectedIndex = Math.max(firstEnabled(el), 0);
+    } else if (el.localName === "input" && CHOICE.test(el.type)) el.checked = el.defaultChecked;
+    else if (el.localName === "input" || el.localName === "textarea") el.value = el.defaultValue;
+  }
+  var KEPT = '[sap-ignore],template,[template],[cms-template],[clay~="freeze"]';
+  var kept2 = (el) => !!el.closest(KEPT) || !!insideClosedBoundary(el);
+  function blankControl(el) {
+    if (el.localName === "textarea") el.textContent = "";
+    for (const a of ["value", "checked", "data-value"]) el.removeAttribute(a);
+    for (const o of el.querySelectorAll("option[selected]")) o.removeAttribute("selected");
+  }
+  function paintRoot(root, lint) {
+    const diag = new Diagnostics("at-rest", true);
+    if (lint && !lintApp(root, diag)) return;
+    for (const el of root.querySelectorAll("[bind]")) if (!kept2(el) && transientBind(el)) resetControl(el);
+    for (const ta of root.querySelectorAll("textarea[data-value]")) if (!kept2(ta)) rehydrateControlFromAttributes(ta);
+    withCopyKeys(() => runPass({ root, name: "at-rest", diag, _state: null, _stats: null, _passes: 0, _changes: false }, { trigger: "rest" }));
+    for (const panel of root.querySelectorAll("[detail]")) {
+      if (!panel._sapEmptied) continue;
+      for (const el of panel.querySelectorAll("[bind]")) {
+        if (isBindControl(el) && !isComposer(el) && !kept2(el) && el.parentElement.closest("[detail], [scope], [use]") === panel) blankControl(el);
+      }
+    }
+    for (const el of root.querySelectorAll("[sap-error]")) {
+      if (kept2(el)) continue;
+      if ([...el.attributes].some((a) => a.name === "text" || a.name.startsWith("text:"))) el.textContent = "";
+      el.removeAttribute("sap-error");
+    }
+    for (const ta of root.querySelectorAll("textarea[data-value]")) {
+      if (!kept2(ta)) finalizeControlForSave(ta, { value: ta.getAttribute("data-value") });
+    }
+  }
+  function paintAtRest(target) {
+    const roots = target.matches && target.matches("[sap]") ? [target] : [...target.querySelectorAll("[sap]")];
+    for (const root of roots) if (!insideClosedBoundary(root)) paintRoot(root, true);
+    return target;
+  }
+  var restless = /* @__PURE__ */ new Set();
+  var unhook = null;
+  var waiting = null;
+  function transform(clone) {
+    for (const a of restless) if (!a.root.isConnected) restless.delete(a);
+    if (!restless.size) return;
+    if (clone.matches && clone.matches("[sap]")) return void paintRoot(clone, false);
+    const live2 = [...document.querySelectorAll("[sap]")];
+    const copies = [...clone.querySelectorAll("[sap]")];
+    if (live2.length !== copies.length) return void paintAtRest(clone);
+    for (const app of restless) {
+      const copy = copies[live2.indexOf(app.root)];
+      if (copy && !insideClosedBoundary(copy)) paintRoot(copy, false);
+    }
+  }
+  function hook() {
+    if (unhook) return true;
+    const add = capability("addDocumentTransform");
+    if (typeof add !== "function") return false;
+    const off = add(transform, { signal: new AbortController().signal });
+    unhook = typeof off === "function" ? off : () => {
+    };
+    return true;
+  }
+  function hookLater() {
+    if (waiting || typeof document === "undefined") return;
+    const names = [...MODE_CHANGED, ...PLATFORM_READY];
+    const retry = () => {
+      if (hook()) stopWaiting();
+    };
+    waiting = () => names.forEach((n2) => document.removeEventListener(n2, retry));
+    names.forEach((n2) => document.addEventListener(n2, retry));
+  }
+  function stopWaiting() {
+    if (waiting) waiting();
+    waiting = null;
+  }
+  function noteRest(app, isRestless) {
+    if (isRestless) restless.add(app);
+    else restless.delete(app);
+    if (!hook()) hookLater();
+  }
+  function forgetRest() {
+    restless.clear();
+    stopWaiting();
+    if (unhook) unhook();
+    unhook = null;
+  }
+
   // src/features/effect.js
   function runEffect(e, app) {
     try {
@@ -5077,8 +5231,7 @@ ${src}` : `"use strict"; return (${src});`;
       for (const def of plan.effects) pass.effects.push({ def, el, ctx });
     },
     afterPaint(pass) {
-      if (pass.trigger === "rest") return;
-      for (const e of pass.effects) runEffect(e, pass.app);
+      for (const e of pass.effects) if (pass.trigger !== "rest" || !kept2(e.el)) runEffect(e, pass.app);
     }
   };
 
@@ -5218,109 +5371,6 @@ ${src}` : `"use strict"; return (${src});`;
       }
     }
   };
-
-  // src/at-rest.js
-  var CHOICE = /^(checkbox|radio)$/;
-  function firstEnabled(el) {
-    return [...el.options].findIndex((o) => !o.disabled && !(o.parentElement && o.parentElement.localName === "optgroup" && o.parentElement.disabled));
-  }
-  function controlAtRest(el) {
-    if (el.localName === "select") {
-      if (!el.multiple && !el.querySelector("option[selected]")) return el.selectedIndex === Math.max(firstEnabled(el), 0) || el.selectedIndex === -1;
-      return [...el.options].every((o) => o.selected === o.defaultSelected);
-    }
-    if (el.localName === "input" && CHOICE.test(el.type)) return el.checked === el.defaultChecked;
-    if (el.localName === "input" || el.localName === "textarea") return el.value === el.defaultValue;
-    return true;
-  }
-  function resetControl(el) {
-    if (el.localName === "select") {
-      for (const o of el.options) o.selected = o.defaultSelected;
-      if (!el.multiple && !el.querySelector("option[selected]") && el.options.length) el.selectedIndex = Math.max(firstEnabled(el), 0);
-    } else if (el.localName === "input" && CHOICE.test(el.type)) el.checked = el.defaultChecked;
-    else if (el.localName === "input" || el.localName === "textarea") el.value = el.defaultValue;
-  }
-  var KEPT = '[sap-ignore],template,[template],[cms-template],[clay~="freeze"]';
-  var kept2 = (el) => !!el.closest(KEPT) || !!insideClosedBoundary(el);
-  function blankControl(el) {
-    if (el.localName === "textarea") el.textContent = "";
-    for (const a of ["value", "checked", "data-value"]) el.removeAttribute(a);
-    for (const o of el.querySelectorAll("option[selected]")) o.removeAttribute("selected");
-  }
-  function paintRoot(root, lint) {
-    const diag = new Diagnostics("at-rest", true);
-    if (lint && !lintApp(root, diag)) return;
-    for (const el of root.querySelectorAll("[bind]")) if (!kept2(el) && transientBind(el)) resetControl(el);
-    for (const ta of root.querySelectorAll("textarea[data-value]")) if (!kept2(ta)) rehydrateControlFromAttributes(ta);
-    withCopyKeys(() => runPass({ root, name: "at-rest", diag, _state: null, _stats: null, _passes: 0, _changes: false }, { trigger: "rest" }));
-    for (const panel of root.querySelectorAll("[detail]")) {
-      if (!panel._sapEmptied) continue;
-      for (const el of panel.querySelectorAll("[bind]")) {
-        if (isBindControl(el) && !isComposer(el) && !kept2(el) && el.parentElement.closest("[detail], [scope], [use]") === panel) blankControl(el);
-      }
-    }
-    for (const el of root.querySelectorAll("[sap-error]")) {
-      if (kept2(el)) continue;
-      if ([...el.attributes].some((a) => a.name === "text" || a.name.startsWith("text:"))) el.textContent = "";
-      el.removeAttribute("sap-error");
-    }
-    for (const ta of root.querySelectorAll("textarea[data-value]")) {
-      if (!kept2(ta)) finalizeControlForSave(ta, { value: ta.getAttribute("data-value") });
-    }
-  }
-  function paintAtRest(target) {
-    const roots = target.matches && target.matches("[sap]") ? [target] : [...target.querySelectorAll("[sap]")];
-    for (const root of roots) if (!insideClosedBoundary(root)) paintRoot(root, true);
-    return target;
-  }
-  var restless = /* @__PURE__ */ new Set();
-  var unhook = null;
-  var waiting = null;
-  function transform(clone) {
-    for (const a of restless) if (!a.root.isConnected) restless.delete(a);
-    if (!restless.size) return;
-    if (clone.matches && clone.matches("[sap]")) return void paintRoot(clone, false);
-    const live2 = [...document.querySelectorAll("[sap]")];
-    const copies = [...clone.querySelectorAll("[sap]")];
-    if (live2.length !== copies.length) return void paintAtRest(clone);
-    for (const app of restless) {
-      const copy = copies[live2.indexOf(app.root)];
-      if (copy && !insideClosedBoundary(copy)) paintRoot(copy, false);
-    }
-  }
-  function hook() {
-    if (unhook) return true;
-    const add = capability("addDocumentTransform");
-    if (typeof add !== "function") return false;
-    const off = add(transform, { signal: new AbortController().signal });
-    unhook = typeof off === "function" ? off : () => {
-    };
-    return true;
-  }
-  function hookLater() {
-    if (waiting || typeof document === "undefined") return;
-    const names = [...MODE_CHANGED, ...PLATFORM_READY];
-    const retry = () => {
-      if (hook()) stopWaiting();
-    };
-    waiting = () => names.forEach((n2) => document.removeEventListener(n2, retry));
-    names.forEach((n2) => document.addEventListener(n2, retry));
-  }
-  function stopWaiting() {
-    if (waiting) waiting();
-    waiting = null;
-  }
-  function noteRest(app, isRestless) {
-    if (isRestless) restless.add(app);
-    else restless.delete(app);
-    if (!hook()) hookLater();
-  }
-  function forgetRest() {
-    restless.clear();
-    stopWaiting();
-    if (unhook) unhook();
-    unhook = null;
-  }
 
   // src/features/rest.js
   var restFeature = {

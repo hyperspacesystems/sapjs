@@ -7,6 +7,15 @@
 
 ## [Unreleased]
 
+### Changed
+- A save now runs `effect=` on the copy of the page with every per-tab value at its default, so what an effect draws is saved as a fresh open would draw it. Effects inside `clay="freeze"`, templates, `cms-template` and `sap-ignore` still never run on the copy. An effect that must not run on the copy can check `el.isConnected`.
+- `now()` reads `null` on the saved copy instead of the time of the save, so no clock ever writes a date into the file. `now(ms, { rest })` saves a value on purpose.
+
+### Added
+- `now('day')`: this tab's calendar day as `"YYYY-MM-DD"`, updated at local midnight and when the tab becomes visible again. It reads `null` on the saved copy.
+- `me()` and `people()`: the person editing this tab and everyone the file names, from ClayJS's people plugin. On the saved copy `me()` is `null` and `people()` is `[]`, so no names are saved into the file.
+- `ephemeral:` attributes inside a sap app no longer warn W03.
+
 ### Fixed
 - An `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template now reports `E61`. The check looked for a misspelled `edit-mode-contenteditable`, so the owner could type into the row and lose the text when the row was drawn again.
 

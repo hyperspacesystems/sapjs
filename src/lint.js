@@ -12,7 +12,7 @@ const NATIVE_BOOLEAN_SET = new Set(NATIVE_BOOLEANS);
 // verbs. They are allow-listed here so Sap stays quiet about them when co-loaded;
 // each single entry covers its whole family, so new members in hyperclayjs need no
 // change. Sap has no engine branch for either (both are no-ops in Sap).
-const COLON_PREFIXES = new Set(["calc", "text", "attr", "class", "css", "set", "move", "sort", "option", "option-not", "show-when", "hide-when", "editmode", "viewmode"]);
+const COLON_PREFIXES = new Set(["calc", "text", "attr", "class", "css", "set", "move", "sort", "option", "option-not", "show-when", "hide-when", "editmode", "viewmode", "ephemeral"]);
 // The show-when family compares against a literal attribute value (or `|`-list),
 // never a JS expression. An expression-shaped value means the author reached for
 // show= by mistake; catch it loudly instead of failing the match silently.

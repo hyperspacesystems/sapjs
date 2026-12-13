@@ -61,7 +61,7 @@ describe("Sap.atRest paints a copy of the page as a fresh open would", () => {
     history.replaceState(null, "", "/");
   });
 
-  test("effect= and mount: do not run on the copy, so what they drew is saved as the tab shows it", async () => {
+  test("effect= runs on the copy with rest state; mount: does not, so what it drew is saved as the tab shows it", async () => {
     let made = 0;
     Sap.mounts.chart = (el) => { made++; el.textContent = "drawn"; return null; };
     window.__effects = 0;
@@ -70,9 +70,10 @@ describe("Sap.atRest paints a copy of the page as a fresh open would", () => {
     await flush();
     const runs = window.__effects;
     const copy = Sap.atRest(root.cloneNode(true));
-    expect(window.__effects).toBe(runs);
+    expect(window.__effects).toBe(runs + 1);
     expect(made).toBe(1);
-    expect(copy.querySelector("i").textContent).toBe("e2");
+    expect(copy.querySelector("i").textContent).toBe("e1");
+    expect(root.querySelector("i").textContent).toBe("e2");
     expect(copy.querySelector("canvas").textContent).toBe("drawn");
     delete window.__effects;
   });
@@ -184,11 +185,12 @@ describe("milestones 4 and 5 review fixes", () => {
     expect(copy.querySelector("input").value).toBe("");
   });
 
-  test("now() never makes a tab differ from a fresh open", async () => {
-    const root = mount(`<main sap from:t="now(1)"><b text="state.t > 0"></b></main>`);
+  test("now() reads null on the copy, so a tab with a clock differs from a fresh open", async () => {
+    const root = mount(`<main sap from:t="now(1)"><b text="state.t === null ? 'none' : 'time'"></b></main>`);
     await new Promise((r) => setTimeout(r, 25));
     await flush();
-    expect(tampered(root).querySelector("b").textContent).toBe("x");
+    expect(root.querySelector("b").textContent).toBe("time");
+    expect(tampered(root).querySelector("b").textContent).toBe("none");
   });
 
   test("the copy pass prints nothing to the console", async () => {
