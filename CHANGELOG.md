@@ -5,7 +5,7 @@
 ### Fixed
 - An `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template now reports `E61`, so a missing binding shows up while you build the page.
 
-## [Unreleased]
+## [0.14.0] - 2026-12-13
 
 ### Changed
 - A save now runs `effect=` on the copy of the page with every per-tab value at its default, so what an effect draws is saved as a fresh open would draw it. Effects inside `clay="freeze"`, templates, `cms-template` and `sap-ignore` still never run on the copy. An effect that must not run on the copy can check `el.isConnected`.
@@ -18,6 +18,7 @@
 
 ### Fixed
 - An `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template now reports `E61`. The check looked for a misspelled `edit-mode-contenteditable`, so the owner could type into the row and lose the text when the row was drawn again.
+- A page that loads sap.js a second time (a ClayJS mode switch runs its scripts again) no longer keeps two engines on the same roots: the newest one takes over, so a `people()` source no longer loops until `E26` stops the app.
 
 ## [0.13.0] - 2026-12-09
 
