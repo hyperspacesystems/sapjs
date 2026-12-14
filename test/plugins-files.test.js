@@ -11,6 +11,10 @@ const { JSDOM, VirtualConsole } = require("jsdom");
 
 const root = join(__dirname, "..");
 let dir = null;
+
+// Each test opens a page that runs the whole engine from disk: well under a second alone, but
+// past Jest's default 5 s while hypersave runs every repo's checks at once.
+jest.setTimeout(30000);
 const open = [];
 
 beforeAll(() => {
@@ -53,7 +57,7 @@ async function page(name, html) {
   return dom.window;
 }
 
-async function until(done, ms = 4000) {
+async function until(done, ms = 20000) {
   const t0 = Date.now();
   while (!done()) {
     if (Date.now() - t0 > ms) throw new Error("timed out waiting for: " + done);
