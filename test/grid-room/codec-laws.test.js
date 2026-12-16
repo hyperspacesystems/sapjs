@@ -16,7 +16,7 @@ import { RESIDUAL, sample, tally } from "./support/sample.js";
 
 global.__SAP_KEEP_CONSOLE__ = true;
 
-const KINDS = ["set", "format", "insertRows", "deleteRows", "changeRows", "insertCols", "deleteCols", "changeCols", "merge", "freeze", "batch", "sort", "revert", "insertSheet", "deleteSheet", "renameSheet", "moveSheet"];
+const KINDS = ["set", "format", "insertRows", "deleteRows", "changeRows", "insertCols", "deleteCols", "changeCols", "merge", "freeze", "batch", "sort", "move", "revert", "insertSheet", "deleteSheet", "renameSheet", "moveSheet"];
 
 test("the sheet codec passes the codec laws, and every kind of action, a skipped undo and a refusal are in the samples", () => {
   tally.clear();

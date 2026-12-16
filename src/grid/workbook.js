@@ -20,7 +20,7 @@ import { isKey, keysBetween } from "./codec/order-keys.js";
 import { contentOf, derive as defaultDerive } from "./content.js";
 import { apply, cellExtra, GridRefused, inverseContent } from "./ops.js";
 import { modelBacking } from "./backing-model.js";
-import { bind, cornersUnordered, frameFrom, fromIds, idsOf, lossy, moveAnchored, originalSlots, print, restoreSlots, shiftRows, slotsOf, topLeftOf } from "./formula/text.js";
+import { bind, cornersUnordered, frameFrom, fromIds, idForm, idsOf, lossy, moveAnchored, originalSlots, parse, print, restoreSlots, shiftRows, slotsOf, topLeftOf } from "./formula/text.js";
 import { MAX_BOX_COL, sameRule } from "./codec/rules.js";
 import { colIndex, colName } from "./a1.js";
 
@@ -215,7 +215,7 @@ export function applyWorkbook(wb, step, { derive = defaultDerive, engine = null 
   const ruleFrame = rulesBefore !== null && (TAB.has(action.t) || resizes(action)) ? frameOf(wb) : null;
   let out;
   try {
-    out = action.t === "sort" ? applySort(run, action, restore) : TAB.has(action.t) ? applyTab(run, action, restore) : applySheet(run, action, restore);
+    out = action.t === "sort" ? applySort(run, action, restore) : action.t === "move" ? applyMove(run, action, restore) : TAB.has(action.t) ? applyTab(run, action, restore) : applySheet(run, action, restore);
     if (out.out === "applied" && rulesBefore !== null && action.t !== "rules") settleRules(run, action, ruleRestore, rulesBefore, ruleFrame, out.inverse);
   } catch (err) {
     takeBack(run);
@@ -591,15 +591,27 @@ function rewriteAll(run, before, after, deleted, inserted, restore, { late = new
 }
 
 // Rule 6: a restore is judged against what its cell meant right before this step's own rewrite.
-function judgeRestore(run, before, restore) {
+// A step that moves cells between rows (a sort inside some columns) judges a whole-text restore on
+// a cell it fills at the cell whose content it moves there (`from` names that row), by the whole
+// formula: it holds while that formula is still `f` but for its references, each naming the
+// records in `ids` (a one-cell reference to a deleted record as #REF!), so a coworker's change to
+// the rest of the formula is not undone.
+function judgeRestore(run, before, restore, from = () => null) {
   const tabById = (id) => run.wb.sheets().find((t) => t.id === id) ?? null;
   const meantBefore = new Map();
   const keysBefore = new Map();
+  // A one-cell reference to a record a coworker deleted since reads #REF!, as their rewrite left it.
+  const cut = (ref) => {
+    if (!Array.isArray(ref) || ref[0] === "~" || ref[1] !== ref[3] || ref[2] !== ref[4]) return false;
+    const one = before.get(ref[0]);
+    return !one || (typeof ref[1] === "string" && !one.rowAt.has(ref[1])) || (typeof ref[2] === "string" && !one.colAt.has(ref[2]));
+  };
   for (const entry of restore) {
-    const [sid, rid, cid, , , guard] = entry;
+    const [sid, rid, cid, f, , guard] = entry;
     if (!guard) continue;
+    const source = guard.ids === undefined ? null : from(sid, rid, cid);
     const tab = tabById(sid);
-    const r = tab ? tab.backing.rowIndex(rid) : -1;
+    const r = tab ? tab.backing.rowIndex(source ?? rid) : -1;
     const c = tab ? tab.backing.colIndex(cid) : -1;
     if (r < 0 || c < 0) continue;
     const cell = tab.backing.cell(r, c);
@@ -610,6 +622,11 @@ function judgeRestore(run, before, restore) {
       continue;
     }
     const pre = bind(cell.f, sid, before);
+    if (source !== null) {
+      const left = fromIds(f, guard.ids.map((ref) => (cut(ref) ? null : ref)));
+      meantBefore.set(entry, pre !== null && left !== null && idForm(pre) === idForm(left));
+      continue;
+    }
     meantBefore.set(entry, pre !== null && cornersUnordered(idsOf(pre)) === cornersUnordered(guard.ids));
   }
 
@@ -672,6 +689,180 @@ function undoRestores(changes, frame, home = (sid, rid, cid, old, text) => ({ ro
   return out.reverse();
 }
 
+// A move (cut and paste): the block of cells at rows x cols goes to the same shape at to.rows x
+// to.cols, on the same tab or another. A reference whose ends all lie inside the block follows it;
+// one whose ends all lie inside the cells the block lands on, outside the block, loses them (#REF!).
+// The cells the block leaves become empty, or take fill's contents when an undo gives them back.
+// A rule (not a chart) wholly inside the block goes with it; one wholly inside the place goes.
+// The inverse is the move back with the cells it covered as fill, each formula carrying the ids it
+// meant as a set's undo does, plus a whole-text restore for each formula the move back would not
+// give its text again.
+function applyMove(run, action, restore) {
+  const { wb, derive, computed } = run;
+  const to = action.to ?? {};
+  const src = wb.sheets().find((t) => t.id === action.sheet);
+  const dst = wb.sheets().find((t) => t.id === to.sheet);
+  if (!src || !dst) return refusal("missing_sheet", "a move names tabs that are not in the workbook");
+  if (!distinctIds(action.rows) || !distinctIds(action.cols) || !distinctIds(to.rows ?? []) || !distinctIds(to.cols ?? [])) return refusal("bad_action", "a move names distinct rows and columns");
+  if (action.rows.length === 0 || action.cols.length === 0 || to.rows.length !== action.rows.length || to.cols.length !== action.cols.length) return refusal("bad_action", "a move's block and its place have the same shape");
+  const sb = src.backing;
+  const db = dst.backing;
+  const sr = action.rows.map((id) => sb.rowIndex(id));
+  const sc = action.cols.map((id) => sb.colIndex(id));
+  const dr = to.rows.map((id) => db.rowIndex(id));
+  const dc = to.cols.map((id) => db.colIndex(id));
+  if ([...sr, ...dr].some((at) => at < 0)) return refusal("missing_row", "a moved row is not in the sheet");
+  if ([...sc, ...dc].some((at) => at < 0)) return refusal("missing_col", "a moved column is not in the sheet");
+  const merged = (b, rs, cs) => rs.some((r) => cs.some((c) => { const cell = b.cell(r, c); return !!cell && ((cell.rowspan ?? 1) > 1 || (cell.colspan ?? 1) > 1 || cell.hidden === true); }));
+  if (merged(sb, sr, sc) || merged(db, dr, dc)) return refusal("merge_cut", "a move takes no merged cells yet");
+  const before = frameOf(wb);
+  const judged = judgeRestore(run, before, restore);
+  const key = (sid, rid, cid) => `${sid}\u0000${rid}\u0000${cid}`;
+  const block = new Set(action.rows.flatMap((rid) => action.cols.map((cid) => key(src.id, rid, cid))));
+  const landing = new Set(to.rows.flatMap((rid) => to.cols.map((cid) => key(dst.id, rid, cid))));
+  const covered = (from, rows, cols) => (ref) => {
+    if (!Array.isArray(ref) || ref[0] !== from) return false;
+    return rows.includes(ref[1]) && rows.includes(ref[3]) && cols.includes(ref[2]) && cols.includes(ref[4]);
+  };
+  // The ids a formula means after a move from (fromSheet, rows, cols) to (toSheet, toRows, toCols).
+  const mover = (fromSheet, rows, cols, toSheet, toRows, toCols) => {
+    const inBlock = covered(fromSheet, rows, cols);
+    const inPlace = covered(toSheet, toRows, toCols);
+    const row = (r) => toRows[rows.indexOf(r)];
+    const col = (c) => toCols[cols.indexOf(c)];
+    return (ids) => ids.map((ref) => (inBlock(ref) ? [toSheet, row(ref[1]), col(ref[2]), row(ref[3]), col(ref[4])] : inPlace(ref) ? null : ref));
+  };
+  const forward = mover(src.id, action.rows, action.cols, dst.id, to.rows, to.cols);
+  const backward = mover(dst.id, to.rows, to.cols, src.id, action.rows, action.cols);
+  const rewrite = (f, sid, map, home = sid) => {
+    const bound = bind(f, sid, before);
+    if (bound === null) return f;
+    const ids = idsOf(bound);
+    const next = map(ids);
+    if (home === sid && JSON.stringify(next) === JSON.stringify(ids)) return f;
+    const moved = fromIds(f, next);
+    return moved === null ? f : print(moved, home, before, before);
+  };
+  // A data check, dropdown list or conditional format whose range lies wholly inside the block goes
+  // with it, its range, source and formula rewritten as a moved formula's are. One wholly inside the
+  // place goes, as the look the place's cells had does, and the undo puts it back. One only partly
+  // inside either keeps its range. Charts stay where they are.
+  const inside = (sid, rows, cols) => (rule) => {
+    if (rule.kind === "chart") return false;
+    const bound = bind(`=${rule.range}`, sid, before);
+    const ids = bound === null ? [] : idsOf(bound);
+    return ids.length > 0 && ids.every(covered(sid, rows, cols));
+  };
+  const going = sb.rules().filter(inside(src.id, action.rows, action.cols));
+  const goingIds = new Set(going.map((rule) => rule.id));
+  const ending = db.rules().filter((rule) => !(src.id === dst.id && goingIds.has(rule.id)) && inside(dst.id, to.rows, to.cols)(rule));
+  const endingIds = new Set(ending.map((rule) => rule.id));
+  if (src.id !== dst.id && db.rules().some((rule) => goingIds.has(rule.id) && !endingIds.has(rule.id))) return refusal("exists", "a rule the move carries has the id of a rule on the tab it goes to");
+  const carried = going.map((rule) => ({
+    ...rule,
+    range: rewrite(`=${rule.range}`, src.id, forward, dst.id).slice(1),
+    ...(rule.source !== undefined ? { source: rewrite(`=${rule.source}`, src.id, forward, dst.id).slice(1) } : {}),
+    ...(rule.f !== undefined ? { f: rewrite(rule.f, src.id, forward, dst.id) } : {}),
+  }));
+  const extraOf = (cell, col) => { const extra = cell ? cellExtra(cell, col) : { fmt: null }; return { ...extra, css: extra.css ?? "" }; };
+  // A moved cell looks the same at its place: the format it shows, its own or its column's, comes
+  // with it, written as its own only where the place's column shows another ("" is automatic).
+  // Between two columns that show the same format it keeps its own format as it is.
+  // A cell `fmt` lists (an undo's) takes the format it shows as its own while it still shows it.
+  const lookOf = (cell, from, into, kept) => {
+    const extra = extraOf(cell, from);
+    const was = from.fmt ?? "";
+    const now = into.fmt ?? "";
+    if (!cell) return extra;
+    const shows = cell.fmt ?? was;
+    if (shows === kept) return { ...extra, fmt: shows };
+    if (was === now) return extra;
+    return { ...extra, fmt: shows === now ? null : shows };
+  };
+  const own = new Map((action.fmt ?? []).map(([row, col, fmt]) => [key(src.id, row, col), fmt]));
+  const cells = { [src.id]: [], [dst.id]: [] };
+  const kept = [];
+  const traced = [];
+  action.rows.forEach((rid, i) => action.cols.forEach((cid, j) => {
+    const cell = sb.cell(sr[i], sc[j]);
+    let content = inverseContent(cell);
+    if (content !== null && typeof content === "object") {
+      const text = rewrite(content.f, src.id, forward, dst.id);
+      traced.push({ sid: src.id, rid, cid, f: content.f, at: [dst.id, to.rows[i], to.cols[j]], text });
+      content = { ...content, f: text };
+    }
+    const from = sb.cols()[sc[j]];
+    const into = db.cols()[dc[j]];
+    cells[dst.id].push([to.rows[i], to.cols[j], content, lookOf(cell, from, into, own.get(key(src.id, rid, cid)))]);
+    if (cell?.fmt !== undefined && cell.fmt === (from.fmt ?? "") && cell.fmt !== (into.fmt ?? "")) kept.push([to.rows[i], to.cols[j], cell.fmt]);
+  }));
+  const fill = new Map(printSet({ v: 1, t: "set", sheet: src.id, cells: action.fill ?? [] }, () => [null, before]).cells.map((entry) => [key(src.id, entry[0], entry[1]), entry]));
+  const covers = [];
+  to.rows.forEach((rid, i) => to.cols.forEach((cid, j) => {
+    if (block.has(key(dst.id, rid, cid))) return;
+    const cell = db.cell(dr[i], dc[j]);
+    covers.push([rid, cid, inverseContent(cell), extraOf(cell, db.cols()[dc[j]])]);
+  }));
+  action.rows.forEach((rid, i) => action.cols.forEach((cid, j) => {
+    if (landing.has(key(src.id, rid, cid))) return;
+    const given = fill.get(key(src.id, rid, cid));
+    cells[src.id].push(given ? [rid, cid, given[2], given[3]] : [rid, cid, null, { fmt: null, css: "" }]);
+  }));
+  for (const tab of wb.sheets()) {
+    const b = tab.backing;
+    b.rows().forEach((row, r) => b.cols().forEach((col, c) => {
+      const cell = b.cell(r, c);
+      if (!cell || cell.f === undefined) return;
+      const where = key(tab.id, row.id, col.id);
+      if (block.has(where) || landing.has(where)) return;
+      const text = rewrite(cell.f, tab.id, forward);
+      if (text !== cell.f) traced.push({ sid: tab.id, rid: row.id, cid: col.id, f: cell.f, at: [tab.id, row.id, col.id], text, r, c });
+    }));
+  }
+  const undos = [];
+  for (const tab of src.id === dst.id ? [dst] : [dst, src]) {
+    if (cells[tab.id].length === 0) continue;
+    const out = apply(tab.backing, { v: 1, t: "set", sheet: tab.id, cells: cells[tab.id] }, { derive, formulas: {}, computed });
+    if (out.out !== "applied") {
+      for (const undo of undos.reverse()) undo();
+      return out;
+    }
+    undos.push(() => apply(tab.backing, out.inverse, { derive, formulas: {}, computed }));
+    for (const change of out.changes.cells) run.changed.cells.push({ ...change, sheet: tab.id });
+  }
+  run.undo = () => { for (const undo of undos.slice().reverse()) undo(); };
+  for (const one of traced) {
+    if (one.r === undefined) continue;
+    const tab = wb.sheets().find((t) => t.id === one.sid);
+    put(run, tab, one.r, one.c, { ...tab.backing.cell(one.r, one.c), f: one.text });
+  }
+  if (going.length > 0 || ending.length > 0) {
+    const leave = (tab, ids) => tab.backing.rules().filter((rule) => !ids.has(rule.id));
+    if (src.id === dst.id) putRules(run, dst, [...leave(dst, new Set([...goingIds, ...endingIds])), ...carried]);
+    else {
+      if (going.length > 0) putRules(run, src, leave(src, goingIds));
+      putRules(run, dst, [...leave(dst, endingIds), ...carried]);
+    }
+  }
+  const restored = runRestore(run, frameOf(wb), restore, judged);
+  const back = [];
+  for (const one of traced) {
+    const [sid, rid, cid] = one.at;
+    const tab = wb.sheets().find((t) => t.id === sid);
+    const cell = tab.backing.cell(tab.backing.rowIndex(rid), tab.backing.colIndex(cid));
+    if (!cell || cell.f === undefined) continue;
+    const again = rewrite(cell.f, sid, backward, one.sid);
+    if (again === one.f) continue;
+    const meant = bind(one.f, one.sid, before);
+    const left = bind(again, one.sid, before);
+    if (meant !== null && left !== null) back.push([one.sid, one.rid, one.cid, one.f, idsOf(meant), { ids: idsOf(left) }]);
+  }
+  const landedHere = new Set(traced.map((one) => key(...one.at)));
+  const undo = undoRestores(restored.filter(([sid, rid, cid]) => !landedHere.has(key(sid, rid, cid))), before);
+  const inverse = { v: 1, t: "move", sheet: dst.id, rows: to.rows.slice(), cols: to.cols.slice(), to: { sheet: src.id, rows: action.rows.slice(), cols: action.cols.slice() }, ...(covers.length > 0 ? { fill: bindSetInverse({ v: 1, t: "set", sheet: dst.id, cells: covers }, before).cells } : {}), ...(kept.length > 0 ? { fmt: kept } : {}) };
+  return { out: "applied", inverse: { action: inverse, restore: [...undo, ...back] }, changed: run.changed };
+}
+
 // A sort: `rows` in their new order, `cols` null for the whole width (the row records move, to the
 // keys of the places they fill) or a list of columns (the cells of those columns move between the
 // same row records). A formula inside the block keeps its relative shape, as a copy keeps it; a
@@ -709,20 +900,35 @@ function keepsSlots(rows, slots, ids, pos) {
   return order.flatMap((one, at) => (one.sorted ? [at] : [])).every((at, i) => at === slots[i]);
 }
 
+// The ids each reference of `f` names in `left`, the text a sort wrote when it moved `f` by `d`
+// rows: null for a reference the shift cut (#REF!). Null when `left` is not `f` so moved.
+function landedIds(f, left, sid, frame, d) {
+  const now = bind(left, sid, frame);
+  const parsed = parse(f.slice(1));
+  if (now === null || parsed.error) return null;
+  const live = idsOf(now);
+  const ids = parsed.refs.map((node) => (shiftRows(`=${f.slice(1).slice(node.span[0], node.span[1])}`, d) === "=#REF!" ? null : live.shift() ?? null));
+  const then = fromIds(f, ids);
+  return then !== null && idForm(then) === idForm(now) ? ids : null;
+}
+
 function applySort(run, action, restore) {
   const { wb, derive, computed } = run;
   if (!distinctIds(action.rows) || (action.cols !== null && !distinctIds(action.cols))) return refusal("bad_action", "a sort names distinct rows and columns");
   const tab = wb.sheets().find((t) => t.id === action.sheet);
   if (!tab) return refusal("missing_sheet", `no tab ${JSON.stringify(action.sheet)}`);
   if (action.pos !== undefined && (action.cols !== null || !Array.isArray(action.pos) || action.pos.length !== action.rows.length || !action.pos.every(isKey))) return refusal("bad_action", "a sort's pos is one order key per row, for a whole-width sort");
+  if (action.to !== undefined && (action.cols === null || !distinctIds(action.to) || action.to.length !== action.rows.length || !action.to.every((id) => action.rows.includes(id)))) return refusal("bad_action", "a sort's to is a reordering of its rows, for a sort inside some columns");
   const b = tab.backing;
   const before = frameOf(wb);
-  const judged = judgeRestore(run, before, restore);
+  const fromRow = action.cols !== null && action.to !== undefined ? new Map(action.to.map((id, i) => [id, action.rows[i]])) : null;
+  const judged = judgeRestore(run, before, restore, (sid, rid, cid) => (fromRow !== null && sid === tab.id && action.cols.includes(cid) ? fromRow.get(rid) ?? null : null));
   const was = action.rows.map((id) => b.rowIndex(id));
   if (was.some((at) => at < 0)) return refusal("missing_row", "a sorted row is not in the sheet");
   if (action.cols === null && was.some((at) => b.rows()[at].frozen)) return refusal("bad_action", "a frozen row is not sorted");
   const slots = was.slice().sort((x, y) => x - y);
   const shifted = [];
+  const narrowMoved = [];
   let step;
   let inverse;
   if (action.cols === null) {
@@ -739,13 +945,18 @@ function applySort(run, action, restore) {
     inverse = { v: 1, t: "sort", sheet: tab.id, rows: home.map((one) => one.id), cols: null, ...(minted ? { pos: home.map((one) => one.pos) } : {}) };
   } else {
     const cells = [];
+    const places = action.to !== undefined ? action.to.map((id) => b.rowIndex(id)) : slots;
+    if (places.some((at) => at < 0)) return refusal("missing_row", "a sort's target row is not in the sheet");
     action.rows.forEach((id, i) => {
-      const target = b.rows()[slots[i]].id;
+      const target = b.rows()[places[i]].id;
       for (const colId of action.cols) {
         const c = b.colIndex(colId);
         const cell = b.cell(was[i], c);
         let content = inverseContent(cell);
-        if (content !== null && typeof content === "object") content = { ...content, f: shiftRows(content.f, slots[i] - was[i]) };
+        if (content !== null && typeof content === "object") {
+          narrowMoved.push({ src: id, dst: target, col: colId, d: places[i] - was[i], f: content.f });
+          content = { ...content, f: shiftRows(content.f, places[i] - was[i]) };
+        }
         const extra = cell ? cellExtra(cell, b.cols()[c]) : { fmt: null };
         cells.push([target, colId, content, { ...extra, css: extra.css ?? "" }]);
       }
@@ -754,9 +965,12 @@ function applySort(run, action, restore) {
   }
   const out = apply(b, step, { derive, formulas: {}, computed });
   if (out.out !== "applied") return out;
-  // A narrow sort is undone by writing each cell's earlier content back to its own row, so a row a
-  // coworker moved or deleted since takes back its own values, or none.
-  if (action.cols !== null) inverse = bindSetInverse(out.inverse, before);
+  // A narrow sort is undone by the sort back along the same rows: each row's cells go back to the
+  // row they came from, by id, so rows a coworker moved, added or deleted since do not misdirect it.
+  if (action.cols !== null) {
+    const to = action.to ?? slots.map((at) => b.rows()[at].id);
+    inverse = { v: 1, t: "sort", sheet: tab.id, rows: to.slice(), cols: action.cols.slice(), to: action.rows.slice() };
+  }
   run.undo = () => apply(b, out.inverse, { derive, formulas: {}, computed });
   for (const change of out.changes.cells) run.changed.cells.push({ ...change, sheet: tab.id });
   for (const change of out.changes.rows ?? []) run.changed.rows.push({ ...change, sheet: tab.id });
@@ -785,6 +999,29 @@ function applySort(run, action, restore) {
     const one = sid === tab.id ? moved.get(`${rid}\u0000${cid}`) : undefined;
     return one ? { row: one.back, f: one.f, now: shiftRows(text, -one.d) } : { row: rid, f: old, now: text };
   };
-  const undo = undoRestores(runRestore(run, frameOf(wb), restore, judged), before, home);
-  return { out: "applied", inverse: { action: inverse, restore: [...undo, ...back] }, changed: run.changed };
+  const restored = runRestore(run, frameOf(wb), restore, judged);
+  const landed = new Set(narrowMoved.map((one) => `${one.dst}\u0000${one.col}`));
+  const undo = undoRestores(restored.filter(([, rid, cid]) => !landed.has(`${rid}\u0000${cid}`)), before, home);
+  // A moved formula comes home on undo printed from the ids it meant, while the formula the undo
+  // moves home is still the one this sort left there: a shift by the rows between its two places
+  // would misread rows a coworker inserted or deleted between them since. A formula a coworker
+  // changed goes home shifted, as a copy moves it. Where this step's own restore wrote another
+  // formula, it comes back while the shift back means what it means now.
+  const narrowBack = [];
+  for (const one of narrowMoved) {
+    const cell = b.cell(b.rowIndex(one.dst), b.colIndex(one.col));
+    if (!cell || cell.f === undefined) continue;
+    const meant = bind(one.f, tab.id, before);
+    if (meant === null) continue;
+    const arrived = shiftRows(one.f, one.d) === one.f ? null : landedIds(one.f, cell.f, tab.id, before, one.d);
+    if (arrived !== null) {
+      narrowBack.push([tab.id, one.src, one.col, one.f, idsOf(meant), { ids: arrived }]);
+      continue;
+    }
+    const again = shiftRows(cell.f, -one.d);
+    if (again === one.f) continue;
+    const left = bind(again, tab.id, before);
+    if (left !== null) narrowBack.push([tab.id, one.src, one.col, one.f, idsOf(meant), { ids: idsOf(left) }]);
+  }
+  return { out: "applied", inverse: { action: inverse, restore: [...undo, ...back, ...narrowBack] }, changed: run.changed };
 }

@@ -30,7 +30,7 @@ import { fromIds, meaning, print, shiftRows } from "./formula/text.js";
 import { isKey } from "./codec/order-keys.js";
 
 export const ROOM_CODEC_NAME = "sheet";
-export const ROOM_CODEC_VERSION = 1;
+export const ROOM_CODEC_VERSION = 2;
 
 // One operation per target, or per this many bytes of the action, whichever is more: 128
 // operations then stay under 63 KiB on the wire even when every byte of a part is escaped once
@@ -412,12 +412,34 @@ function withoutRefs(action) {
 }
 
 function validSort(action) {
-  for (const key of Object.keys(action)) if (!["v", "t", "sheet", "rows", "cols", "pos"].includes(key)) return false;
+  for (const key of Object.keys(action)) if (!["v", "t", "sheet", "rows", "cols", "pos", "to"].includes(key)) return false;
   if (!text(action.sheet) || action.sheet === "") return false;
   const ids = (list) => Array.isArray(list) && list.length > 0 && list.every((id) => text(id) && ID.test(id)) && new Set(list).size === list.length;
   if (!ids(action.rows)) return false;
   if (action.cols !== null && !ids(action.cols)) return false;
   if (action.pos !== undefined && (action.cols !== null || !Array.isArray(action.pos) || action.pos.length !== action.rows.length || !action.pos.every(isKey))) return false;
+  if (action.to !== undefined && (action.cols === null || !ids(action.to) || action.to.length !== action.rows.length || !action.to.every((id) => action.rows.includes(id)))) return false;
+  return true;
+}
+
+// A move (cut and paste): the block rows x cols goes to the same shape at `to`, on this tab or
+// another. `fill` is what the cells the block leaves hold afterward; only an undo sends it, and
+// its cells are checked as a paste's are, a formula with the `refs` a set's may carry. `fmt` names
+// block cells whose own format matched their column's, so they keep it at the place (an undo's).
+function validMove(action) {
+  for (const key of Object.keys(action)) if (!["v", "t", "sheet", "rows", "cols", "to", "fill", "fmt"].includes(key)) return false;
+  const ids = (list) => Array.isArray(list) && list.length > 0 && list.every((id) => text(id) && ID.test(id)) && new Set(list).size === list.length;
+  const to = action.to;
+  if (!text(action.sheet) || action.sheet === "" || !ids(action.rows) || !ids(action.cols)) return false;
+  if (!to || typeof to !== "object" || Array.isArray(to) || Object.keys(to).some((key) => !["sheet", "rows", "cols"].includes(key))) return false;
+  if (!text(to.sheet) || to.sheet === "" || !ids(to.rows) || !ids(to.cols) || to.rows.length !== action.rows.length || to.cols.length !== action.cols.length) return false;
+  if (action.fmt !== undefined) {
+    if (!Array.isArray(action.fmt) || !action.fmt.every((entry) => Array.isArray(entry) && entry.length === 3 && action.rows.includes(entry[0]) && action.cols.includes(entry[1]) && typeof entry[2] === "string")) return false;
+    if (action.fmt.length > 0) validateOne({ v: 1, t: "format", sheet: action.sheet, cells: action.fmt.map(([row, col, fmt]) => [row, col, { fmt }]) });
+  }
+  if (action.fill === undefined) return true;
+  if (!Array.isArray(action.fill) || !action.fill.every((entry) => Array.isArray(entry) && entry.length === 4 && action.rows.includes(entry[0]) && action.cols.includes(entry[1]))) return false;
+  if (action.fill.length > 0) validateOne(withoutRefs({ v: 1, t: "set", sheet: action.sheet, cells: action.fill }));
   return true;
 }
 
@@ -496,6 +518,7 @@ function validate(action) {
   try {
     if (action.t === "revert") return validRevert(action);
     if (action.t === "sort") return validSort(action);
+    if (action.t === "move") return validMove(action);
     if (TAB_KINDS.has(action.t)) return Object.keys(action).every((key) => TAB_FIELDS[action.t].includes(key)) && tabProblem(action) === null && (action.t !== "insertSheet" || roomRulesProblem(insertedRules(action)) === null);
     validateOne(withoutRefs(action));
     return true;
@@ -550,6 +573,7 @@ function places(action) {
 
 // Records only: what a revert's step needs (a revert's other places become skipped cells).
 function recordNeeds(action) {
+  if (action.t === "move") return uniq([tabId(action.sheet), tabId(action.to.sheet), ...action.rows.map((r) => rowId(action.sheet, r)), ...action.cols.map((c) => colId(action.sheet, c)), ...action.to.rows.map((r) => rowId(action.to.sheet, r)), ...action.to.cols.map((c) => colId(action.to.sheet, c))]);
   if (action.t === "sort") return [tabId(action.sheet), ...action.rows.map((r) => rowId(action.sheet, r)), ...(action.cols ?? []).map((c) => colId(action.sheet, c))];
   if (action.t === "insertSheet") return [];
   // A workbook keeps one tab: a place, not a value, so an undo that would delete the last tab is
@@ -567,6 +591,7 @@ function needs(action) {
   // A new tab needs no free name: one a coworker's new tab took first gets "Sheet 2 (2)" (`apply`).
   if (action.t === "insertSheet") return [];
   if (action.t === "renameSheet") return [tabId(action.sheet), `${tabId(action.sheet)}#name:${action.name.toLowerCase()}`];
+  if (action.t === "move") return recordNeeds(action);
   if (action.t === "sort") {
     const flat = action.cols === null ? "flat" : `flat:${action.cols.join(",")}`;
     return [...recordNeeds(action), ...action.rows.map((r) => `${rowId(action.sheet, r)}#${flat}`)];
@@ -577,7 +602,7 @@ function needs(action) {
 function creates(action) {
   if (action.t === "revert") return action.step ? creates(action.step.action) : [];
   if (action.t === "insertSheet") return [tabId(action.sheet.id)];
-  if (TAB_KINDS.has(action.t) || action.t === "sort") return [];
+  if (TAB_KINDS.has(action.t) || action.t === "sort" || action.t === "move") return [];
   const made = createsOf(withoutRefs(action));
   const s = sheetOf(action);
   return [...made.rows.map((r) => rowId(s, r)), ...made.cols.map((c) => colId(s, c)), ...[...made.rows, ...made.cols].map((id) => `${tabId(s)}#id:${id}`)];
@@ -602,6 +627,7 @@ function targets(action) {
   if (action.t === "renameSheet") return [`${tabId(action.sheet)}#name`];
   if (action.t === "moveSheet") return [`${tabId(action.sheet)}#pos`];
   if (action.t === "deleteSheet") return [];
+  if (action.t === "move") return uniq([...action.rows.flatMap((r) => action.cols.map((c) => cellId(action.sheet, r, c))), ...action.to.rows.flatMap((r) => action.to.cols.map((c) => cellId(action.to.sheet, r, c)))]);
   if (action.t === "sort") {
     if (action.cols === null) return action.rows.map((r) => `${rowId(action.sheet, r)}#pos`);
     return action.rows.flatMap((r) => action.cols.map((c) => cellId(action.sheet, r, c)));
@@ -801,10 +827,39 @@ function filterStep(doc, action, skipped, dropped, live = null) {
     const actions = action.actions.flatMap((one) => unpack(filterStep(doc, one.t === "set" && kept.size > 0 ? { ...one, cells: one.cells.filter((entry) => !carried(entry)) } : one, skipped, dropped, state)));
     return actions.length === 0 ? null : { ...action, actions };
   }
+  if (action.t === "move") {
+    const to = action.to;
+    const placeTab = tabIn(doc, to.sheet);
+    const placeRows = new Set(placeTab?.sheet.rows.map((row) => row.id));
+    const placeCols = new Set(placeTab?.sheet.cols.map((col) => col.id));
+    const ri = action.rows.flatMap((r, i) => (state.rows.has(r) && placeRows.has(to.rows[i]) ? [i] : []));
+    const ci = action.cols.flatMap((c, j) => (state.cols.has(c) && placeCols.has(to.cols[j]) ? [j] : []));
+    if (ri.length === 0 || ci.length === 0) return null;
+    if (ri.some((i) => ci.some((j) => skipped.has(cellId(to.sheet, to.rows[i], to.cols[j]))))) return null;
+    if (ri.length === action.rows.length && ci.length === action.cols.length) return action;
+    const keepRows = new Set(ri.map((i) => action.rows[i]));
+    const keepCols = new Set(ci.map((j) => action.cols[j]));
+    return { ...action, rows: ri.map((i) => action.rows[i]), cols: ci.map((j) => action.cols[j]), to: { sheet: to.sheet, rows: ri.map((i) => to.rows[i]), cols: ci.map((j) => to.cols[j]) }, ...(action.fill ? { fill: action.fill.filter(([r, c]) => keepRows.has(r) && keepCols.has(c)) } : {}), ...(action.fmt ? { fmt: action.fmt.filter(([r, c]) => keepRows.has(r) && keepCols.has(c)) } : {}) };
+  }
   if (TAB_KINDS.has(action.t)) {
     if (action.t === "renameSheet") return skipped.has(`${tabId(s)}#name`) ? null : action;
     if (action.t === "moveSheet") return skipped.has(`${tabId(s)}#pos`) ? null : action;
     return action;
+  }
+  // A narrow sort's undo moves each row's cells home: a row a coworker deleted since drops out of
+  // the cycle it was on, so the cells that would have gone to it go where its own cells went.
+  if (action.t === "sort" && action.to !== undefined) {
+    const cols = action.cols.filter((c) => state.cols.has(c));
+    const next = new Map(action.rows.map((r, i) => [r, action.to[i]]));
+    const rows = action.rows.filter((r) => state.rows.has(r));
+    const to = rows.map((r) => {
+      let at = next.get(r);
+      while (!state.rows.has(at)) at = next.get(at);
+      return at;
+    });
+    if (rows.length === 0 || cols.length === 0) return null;
+    if (rows.every((r, i) => r === to[i])) return null;
+    return { ...action, rows, cols, to };
   }
   // A whole-width sort's undo leaves out the rows a coworker deleted since and sorts the rest.
   if (action.t === "sort") {
@@ -961,7 +1016,7 @@ function applyRevert(doc, action) {
   const kept = freeNamed(doc, filterStep(doc, action.step.action, skipped, dropped), skipped);
   const tries = kept === null ? [] : [{ step: kept, lost: [] }];
   const made = { rows: new Set(), cols: new Set() };
-  for (const part of kept === null || TAB_KINDS.has(kept.t) || kept.t === "sort" ? [] : unpack(kept)) {
+  for (const part of kept === null || TAB_KINDS.has(kept.t) || kept.t === "sort" || kept.t === "move" ? [] : unpack(kept)) {
     const one = createsOf(withoutRefs(part));
     for (const r of one.rows) made.rows.add(r);
     for (const c of one.cols) made.cols.add(c);
@@ -982,7 +1037,7 @@ function applyRevert(doc, action) {
   // Last, the step's deletes alone: an undo that takes away records does so even when the reducer
   // refuses the rest, because `removes` names them and the core counts them gone. Not for a step
   // that also brings records back: that one is refused below, so nothing it creates goes missing.
-  const deletes = kept === null || TAB_KINDS.has(kept.t) || kept.t === "sort" || creates(action).length > 0 ? null : oneOrBatch(unpack(kept).filter((part) => part.t === "deleteRows" || part.t === "deleteCols"));
+  const deletes = kept === null || TAB_KINDS.has(kept.t) || kept.t === "sort" || kept.t === "move" || creates(action).length > 0 ? null : oneOrBatch(unpack(kept).filter((part) => part.t === "deleteRows" || part.t === "deleteCols"));
   if (deletes !== null && !tries.some((one) => JSON.stringify(one.step) === JSON.stringify(deletes))) {
     const gone = new Set(unpack(deletes).flatMap((part) => (part.t === "deleteRows" ? part.rows : part.cols)));
     const lost = action.wrote.map(wroteTarget).filter((target) => {
@@ -1014,9 +1069,15 @@ function applyRevert(doc, action) {
 // every field the action wrote and every field its undo will write (a format change's undo also
 // writes each cell's shown text). A new tab's cells count as written.
 function revertOf(doc, action, step) {
+  if (action.t === "move") {
+    const landed = new Set(action.to.rows.flatMap((r) => action.to.cols.map((c) => cellId(action.to.sheet, r, c))));
+    const emptied = action.rows.flatMap((r) => action.cols.map((c) => cellId(action.sheet, r, c))).filter((id) => !landed.has(id));
+    return { v: 1, t: "revert", of: null, step, wrote: wroteOf(doc, frameOfDoc(doc), emptied, false) };
+  }
   const made = action.t === "insertSheet" ? [...cellsOfRecord(doc, action.sheet.id, "tab").map(([id]) => id), ...(tabIn(doc, action.sheet.id)?.sheet.rules ?? []).map((rule) => ruleId(action.sheet.id, rule.id))] : [];
   const sorted = action.t === "sort" && action.cols === null;
-  return { v: 1, t: "revert", of: null, step, wrote: wroteOf(doc, frameOfDoc(doc), [...targets(action), ...(step ? targets(step.action) : []), ...made, ...(step?.rules ?? []).map(([s, id]) => ruleId(s, id))], sorted) };
+  const permutes = step?.action?.t === "sort" && step.action.to !== undefined;
+  return { v: 1, t: "revert", of: null, step, wrote: permutes ? [] : wroteOf(doc, frameOfDoc(doc), [...targets(action), ...(step ? targets(step.action) : []), ...made, ...(step?.rules ?? []).map(([s, id]) => ruleId(s, id))], sorted) };
 }
 
 function apply(doc, action) {
@@ -1059,7 +1120,7 @@ function mergeBox(doc, action) {
 // Value targets: what an author saw and a conflict names. A merge's cleared cells and a narrow
 // sort's cells are judged like a paste's (design 3.7); a whole-width sort's row keys, like any
 // move, are not, so a coworker's edit stays on its line.
-const VALUE_KINDS = new Set(["set", "format", "changeRows", "changeCols", "merge", "sort", "renameSheet", "freeze", "rules", "batch"]);
+const VALUE_KINDS = new Set(["set", "format", "changeRows", "changeCols", "merge", "sort", "move", "renameSheet", "freeze", "rules", "batch"]);
 const isValueTarget = (target) => {
   const { row: r, col: c, extra } = parseId(target);
   if (r !== null && c !== null) return extra !== "span";
@@ -1201,6 +1262,40 @@ function holds(doc, action) {
   return write(copy, null) === write(doc, null);
 }
 
+// The codec version that first takes an action: 2 for a move and for a sort that names where each
+// row's cells go, 1 for the rest. A room admits an action only while every tab in it reads that
+// version, because an older tab skips an action it does not know and then shows the wrong cells.
+function since(action) {
+  if (action.t === "move" || (action.t === "sort" && action.to !== undefined)) return 2;
+  if (action.t === "revert") return action.step ? since(action.step.action) : 1;
+  if (action.t === "batch") return Math.max(1, ...action.actions.map(since));
+  return 1;
+}
+
+// Where the content of one cell is once `action` applies to `doc`, so an open editor, a selection
+// and a coworker's cursor follow it through a sort inside some columns and a move. The sort's
+// slot rule is the reducer's (`applySort`): the listed rows' cells fill the listed rows' places
+// from the top. Every other action leaves the cell where it is.
+function landing(doc, action, cell) {
+  if (action.t === "revert") return action.step ? landing(doc, action.step.action, cell) : cell;
+  if (action.t === "batch") return action.actions.reduce((at, one) => landing(doc, one, at), cell);
+  if (action.t === "move") {
+    if (cell.sheet !== action.sheet) return cell;
+    const i = action.rows.indexOf(cell.row);
+    const j = action.cols.indexOf(cell.col);
+    return i < 0 || j < 0 ? cell : { sheet: action.to.sheet, row: action.to.rows[i], col: action.to.cols[j] };
+  }
+  if (action.t !== "sort" || action.cols === null || cell.sheet !== action.sheet || !action.cols.includes(cell.col)) return cell;
+  const i = action.rows.indexOf(cell.row);
+  if (i < 0) return cell;
+  if (action.to !== undefined) return { ...cell, row: action.to[i] };
+  const tab = tabIn(doc, action.sheet);
+  const was = tab ? action.rows.map((id) => rowAt(tab.sheet, id)) : [];
+  if (was.length === 0 || was.some((at) => at < 0)) return cell;
+  const slots = was.slice().sort((x, y) => x - y);
+  return { ...cell, row: tab.sheet.rows[slots[i]].id };
+}
+
 function preview(doc, actions) {
   const copy = copyOf(doc);
   for (const action of actions) apply(copy, action);
@@ -1264,6 +1359,7 @@ const TITLES = {
   renameSheet: "Rename a tab",
   moveSheet: "Move a tab",
   sort: "Sort",
+  move: "Cut and paste",
   rules: "Edit rules",
   revert: "Undo",
 };
@@ -1307,7 +1403,7 @@ function decodeStoredValue(doc, sheetId, content) {
 
 // What the action stores at a target, as `current` reads it: a formula sent with ids is printed in
 // the doc's frame, as `apply` would write it. The last part of a batch to write it wins.
-function storedOf(doc, action, target) {
+function storedOf(doc, action, target, moved = null) {
   const { sheet: s, row: r, col: c, extra } = parseId(target);
   const parts = action.t === "batch" ? action.actions : [action];
   for (let i = parts.length - 1; i >= 0; i--) {
@@ -1324,13 +1420,17 @@ function storedOf(doc, action, target) {
       const tab = tabIn(doc, part.sheet);
       const was = tab ? part.rows.map((id) => rowAt(tab.sheet, id)) : [];
       if (was.length === 0 || was.some((at) => at < 0)) continue;
-      const slots = was.slice().sort((x, y) => x - y);
-      const k = slots.indexOf(rowAt(tab.sheet, r));
+      const places = part.to !== undefined ? part.to.map((id) => rowAt(tab.sheet, id)) : was.slice().sort((x, y) => x - y);
+      if (places.some((at) => at < 0)) continue;
+      const k = places.indexOf(rowAt(tab.sheet, r));
       if (k < 0) continue;
       // The sort moves a formula as a copy moves it: shifted by the rows between its two places.
       const stored = current(doc, cellId(part.sheet, part.rows[k], c));
-      return stored !== null && typeof stored === "object" && typeof stored.f === "string" ? { ...stored, f: shiftRows(stored.f, slots[k] - was[k]) } : stored;
+      return stored !== null && typeof stored === "object" && typeof stored.f === "string" ? { ...stored, f: shiftRows(stored.f, places[k] - was[k]) } : stored;
     }
+    // A move writes what applying it writes: the block at its place, formulas as the move prints
+    // them, and each cell it leaves empty or as `fill` names it.
+    if (part.t === "move" && extra === null) return moved === null ? null : current(moved, target);
     if (part.t === "set" && extra === null) {
       const entry = part.cells.find(([row, col]) => row === r && col === c);
       if (!entry) continue;
@@ -1441,11 +1541,18 @@ function insertedCellsOf(doc, shown) {
   return out;
 }
 
+// The doc as a move leaves it, for the conflict card; null when the move does not apply.
+function movedCopy(doc, action) {
+  const copy = copyOf(doc);
+  return apply(copy, action).out === "applied" ? copy : null;
+}
+
 function describe(action, doc) {
   if (!action || typeof action !== "object") return { title: "Edit", cells: [] };
   const shown = action.t === "revert" ? action.step?.action ?? action : action;
+  const moved = shown.t === "move" ? movedCopy(doc, shown) : null;
   const cells = valueTargets(shown).map((target) => {
-    const stored = storedOf(doc, shown, target);
+    const stored = storedOf(doc, shown, target, moved);
     return { target, label: label(doc, target, stored), stored };
   });
   if (shown.t === "insertRows" || shown.t === "insertCols" || shown.t === "insertSheet") {
@@ -1579,6 +1686,8 @@ export const sheetCodec = Object.freeze({
   current,
   digest,
   preview,
+  since,
+  landing,
   drawingsIn,
   results,
 });

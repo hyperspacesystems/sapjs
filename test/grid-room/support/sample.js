@@ -33,10 +33,20 @@ const FORMULAS = ["=A1+1", "=SUM(B1:B3)", "=B2*2+B$1", "=Notes!A1", "=SUM(Budget
 
 const pick = (random, list) => list[Math.floor(random() * list.length)];
 
-function sheetOf(random, rows, cols, prefix) {
+// Rules on the sample tabs: moves carry, replace or leave them, and every other action moves them.
+const RULES = {
+  s1: [
+    { id: "ka", pos: "G", kind: "list", range: "B2:B3", items: ["ink", "paper"] },
+    { id: "kb", pos: "H", kind: "when", range: "C1:C2", test: "formula", f: "=$A1>B1", style: "background-color:#fde2e1" },
+    { id: "kc", pos: "I", kind: "check", range: "A4" },
+  ],
+  s2: [{ id: "kd", pos: "G", kind: "list", range: "A1:A2", source: "Budget!A1:A3" }],
+};
+
+function sheetOf(random, rows, cols, prefix, rules = []) {
   const rk = keysBetween(null, null, rows);
   const ck = keysBetween(null, null, cols);
-  const sheet = { cols: ck.map((pos, i) => ({ id: `${prefix}c${i}`, pos })), rows: rk.map((pos, i) => ({ id: `${prefix}r${i}`, pos, cells: [] })) };
+  const sheet = { cols: ck.map((pos, i) => ({ id: `${prefix}c${i}`, pos })), rows: rk.map((pos, i) => ({ id: `${prefix}r${i}`, pos, cells: [] })), rules };
   for (const row of sheet.rows) {
     for (let c = 0; c < cols; c++) {
       const roll = random();
@@ -59,6 +69,24 @@ function sortOf(random, tab, narrow) {
   if (!narrow) return { v: 1, t: "sort", sheet: tab.id, rows, cols: null };
   const cols = tab.sheet.cols.map((col) => col.id).filter(() => random() < 0.5);
   return cols.length === 0 ? null : { v: 1, t: "sort", sheet: tab.id, rows, cols };
+}
+
+function moveOf(random, doc) {
+  const from = pick(random, doc.tabs);
+  const into = random() < 0.7 ? from : pick(random, doc.tabs);
+  const some = (list, most) => {
+    const n = 1 + Math.floor(random() * Math.min(most, list.length));
+    const start = Math.floor(random() * (list.length - n + 1));
+    return list.slice(start, start + n);
+  };
+  const rows = some(from.sheet.rows.map((row) => row.id), 3);
+  const cols = some(from.sheet.cols.map((col) => col.id), 2);
+  const toRows = into.sheet.rows.map((row) => row.id);
+  const toCols = into.sheet.cols.map((col) => col.id);
+  if (rows.length === 0 || cols.length === 0 || toRows.length < rows.length || toCols.length < cols.length) return null;
+  const r0 = Math.floor(random() * (toRows.length - rows.length + 1));
+  const c0 = Math.floor(random() * (toCols.length - cols.length + 1));
+  return { v: 1, t: "move", sheet: from.id, rows, cols, to: { sheet: into.id, rows: toRows.slice(r0, r0 + rows.length), cols: toCols.slice(c0, c0 + cols.length) } };
 }
 
 let made = 0;
@@ -86,6 +114,7 @@ function actionOf(random, doc, inverses) {
   if (roll < 0.25) return tabActionOf(random, doc);
   const tab = pick(random, doc.tabs);
   if (roll < 0.35) return sortOf(random, tab, random() < 0.5);
+  if (roll < 0.47 && random() < 0.6) return moveOf(random, doc);
   if (roll < 0.42 && tab.sheet.rows.length && tab.sheet.cols.length) {
     const row = pick(random, tab.sheet.rows);
     const col = pick(random, tab.sheet.cols);
@@ -96,7 +125,7 @@ function actionOf(random, doc, inverses) {
 
 export function sample(random, { length = 8 } = {}) {
   made = 0;
-  const doc = { tabs: [{ id: "s1", name: "Budget", pos: "V", sheet: sheetOf(random, 6, 4, "a") }, { id: "s2", name: "Notes", pos: "l", sheet: sheetOf(random, 5, 3, "b") }] };
+  const doc = { tabs: [{ id: "s1", name: "Budget", pos: "V", sheet: sheetOf(random, 6, 4, "a", RULES.s1) }, { id: "s2", name: "Notes", pos: "l", sheet: sheetOf(random, 5, 3, "b", RULES.s2) }] };
   const scratch = structuredClone(doc);
   const actions = [];
   const inverses = [];
