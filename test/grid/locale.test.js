@@ -36,6 +36,21 @@ test("German formulas, numbers, dates and booleans read as their neutral form", 
   expect([read("1.234,56"), read("12,5 %"), read("-3,5"), read("5.3.2024"), read("WAHR"), read("Hallo")]).toEqual(["1,234.56", "12.5%", "-3.5", "3/5/2024", "TRUE", "Hallo"]);
 });
 
+// Guards: a person types the functions Sheet added for arrays, times and text under the names Excel
+// and Sheets give them in each region. ARRAYFORMULA, SPLIT and REGEXMATCH are Sheets' own and keep
+// their English names everywhere. Bug: =INDIREKT("A1") or =SEQUENZ(5) in a German file, or
+// =DECALER(...) in a French one, showed #NAME?.
+test("the array, time and text functions read under their names in each translated region", () => {
+  const names = {"de":{"SEQUENCE": "SEQUENZ", "UNIQUE": "EINDEUTIG", "SORT": "SORTIEREN", "TRANSPOSE": "MTRANS", "MAXIFS": "MAXWENNS", "MINIFS": "MINWENNS", "ISFORMULA": "ISTFORMEL", "ISEVEN": "ISTGERADE", "ISODD": "ISTUNGERADE", "OFFSET": "BEREICH.VERSCHIEBEN", "INDIRECT": "INDIREKT", "TIME": "ZEIT", "HOUR": "STUNDE", "SECOND": "SEKUNDE", "TIMEVALUE": "ZEITWERT", "EXACT": "IDENTISCH", "CHAR": "ZEICHEN", "REPT": "WIEDERHOLEN", "NUMBERVALUE": "ZAHLENWERT", "ISLOGICAL": "ISTLOG", "TYPE": "TYP"},"fr":{"FILTER": "FILTRE", "SORT": "TRIER", "MAXIFS": "MAX.SI.ENS", "MINIFS": "MIN.SI.ENS", "ISFORMULA": "ESTFORMULE", "ISEVEN": "EST.PAIR", "ISODD": "EST.IMPAIR", "OFFSET": "DECALER", "TIME": "TEMPS", "HOUR": "HEURE", "SECOND": "SECONDE", "TIMEVALUE": "TEMPSVAL", "CHAR": "CAR", "NUMBERVALUE": "VALEURNOMBRE", "ISLOGICAL": "ESTLOGIQUE"},"es":{"SEQUENCE": "SECUENCIA", "UNIQUE": "UNICOS", "FILTER": "FILTRAR", "SORT": "ORDENAR", "TRANSPOSE": "TRANSPONER", "MAXIFS": "MAX.SI.CONJUNTO", "MINIFS": "MIN.SI.CONJUNTO", "ISFORMULA": "ESFORMULA", "ISEVEN": "ES.PAR", "ISODD": "ES.IMPAR", "OFFSET": "DESREF", "INDIRECT": "INDIRECTO", "TIME": "NSHORA", "HOUR": "HORA", "MINUTE": "MINUTO", "SECOND": "SEGUNDO", "TIMEVALUE": "HORANUMERO", "EXACT": "IGUAL", "CHAR": "CARACTER", "REPT": "REPETIR", "NUMBERVALUE": "VALOR.NUMERO", "ISLOGICAL": "ESLOGICO", "TYPE": "TIPO"},"pt-BR":{"SEQUENCE": "SEQUÊNCIA", "UNIQUE": "ÚNICO", "FILTER": "FILTRO", "SORT": "CLASSIFICAR", "TRANSPOSE": "TRANSPOR", "MAXIFS": "MÁXIMOSES", "MINIFS": "MÍNIMOSES", "ISFORMULA": "ÉFÓRMULA", "ISEVEN": "ÉPAR", "ISODD": "ÉIMPAR", "OFFSET": "DESLOC", "INDIRECT": "INDIRETO", "TIME": "TEMPO", "HOUR": "HORA", "MINUTE": "MINUTO", "SECOND": "SEGUNDO", "TIMEVALUE": "VALOR.TEMPO", "EXACT": "EXATO", "CHAR": "CARACT", "NUMBERVALUE": "VALORNUMÉRICO", "ISLOGICAL": "ÉLÓGICO", "TYPE": "TIPO"},"it":{"SEQUENCE": "SEQUENZA", "UNIQUE": "UNICI", "FILTER": "FILTRO", "SORT": "DATI.ORDINA", "TRANSPOSE": "MATR.TRASPOSTA", "MAXIFS": "MAX.PIÙ.SE", "MINIFS": "MIN.PIÙ.SE", "ISFORMULA": "VAL.FORMULA", "ISEVEN": "VAL.PARI", "ISODD": "VAL.DISPARI", "OFFSET": "SCARTO", "INDIRECT": "INDIRETTO", "TIME": "ORARIO", "HOUR": "ORA", "MINUTE": "MINUTO", "SECOND": "SECONDO", "TIMEVALUE": "ORARIO.VALORE", "EXACT": "IDENTICO", "CHAR": "CODICE.CARATT", "REPT": "RIPETI", "NUMBERVALUE": "NUMERO.VALORE", "ISLOGICAL": "VAL.LOGICO", "TYPE": "TIPO"},"nl":{"SEQUENCE": "REEKS", "UNIQUE": "UNIEK", "SORT": "SORTEREN", "TRANSPOSE": "TRANSPONEREN", "MAXIFS": "MAX.ALS.VOORWAARDEN", "MINIFS": "MIN.ALS.VOORWAARDEN", "ISFORMULA": "ISFORMULE", "ISEVEN": "IS.EVEN", "ISODD": "IS.ONEVEN", "OFFSET": "VERSCHUIVING", "TIME": "TIJD", "HOUR": "UUR", "MINUTE": "MINUUT", "SECOND": "SECONDE", "TIMEVALUE": "TIJDWAARDE", "EXACT": "GELIJK", "CHAR": "TEKEN", "REPT": "HERHALING", "NUMBERVALUE": "NUMERIEKE.WAARDE", "ISLOGICAL": "ISLOGISCH"}};
+  for (const [tag, table] of Object.entries(names)) {
+    const locale = localeOf(tag);
+    for (const [english, local] of Object.entries(table)) {
+      expect([tag, fromLocalFormula(`=${local}(1)`, locale), toLocalFormula(`=${english}(1)`, locale)]).toEqual([tag, `=${english}(1)`, `=${local}(1)`]);
+    }
+    expect(fromLocalFormula("=ARRAYFORMULA(SPLIT(A1;REGEXMATCH(A1;1)))", locale)).toBe("=ARRAYFORMULA(SPLIT(A1,REGEXMATCH(A1,1)))");
+  }
+});
+
 // Bug this guards: German typing stored "1.234,56" as text, or "=SUMME(A1;A2)" untranslated, so an
 // English reader of the same file saw text and #NAME?.
 test("a sheet typed in German saves the same bytes as the same sheet typed in English", () => {

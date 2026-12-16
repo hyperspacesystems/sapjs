@@ -9,6 +9,7 @@
 import { cellValue } from "./codec/value.js";
 import { systemNow, systemRandom } from "./formula/clock.js";
 import { compile } from "./formula/compile.js";
+import { MAX_RECALC_CELLS } from "./formula/lift.js";
 import { parse } from "./formula/text.js";
 import { ERRORS, error, single } from "./formula/values.js";
 
@@ -86,7 +87,15 @@ export function formulaMatches(f, box, { cellAt, size, sheet, from = box }) {
   };
 
   let places = [];
+  // The arrays and lifted searches of one pass over the range share the recalculation budget, so a
+  // rule over many cells cannot keep a page or a room host busy for minutes.
+  let spent = 0;
   const ctx = {
+    spend: (cells) => {
+      if (spent + cells > MAX_RECALC_CELLS) return false;
+      spent += cells;
+      return true;
+    },
     home: null,
     read: (i, whole) => {
       const place = places[i];

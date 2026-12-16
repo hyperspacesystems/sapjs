@@ -6,6 +6,7 @@
 import { modelWorkbook } from "../../src/grid/workbook-backing.js";
 import { applyWorkbook } from "../../src/grid/workbook.js";
 import { gridModel } from "../../src/grid/codec/read.js";
+import { tableHtml } from "../../src/grid/codec/write.js";
 
 const table = (rows, cols = [["a", "G"], ["b", "V"], ["c", "l"]]) =>
   gridModel(
@@ -130,6 +131,80 @@ test("a move is refused when its place has another shape, when it takes merged c
   expect(applyWorkbook(wb, move(["r1"], ["a"], { sheet: "s9", rows: ["r1"], cols: ["c"] }), {})).toMatchObject({ out: "refused", code: "missing_sheet" });
   const merged = modelWorkbook([{ id: "s1", name: "Budget", pos: "V", sheet: table([["r1", "G", '<td colspan="2">wide</td><td hidden></td><td>z</td>'], ["r2", "V", "<td>a</td>"]]) }]);
   expect(applyWorkbook(merged, move(["r1"], ["a"], { sheet: "s1", rows: ["r2"], cols: ["c"] }), {})).toMatchObject({ out: "refused", code: "merge_cut" });
+});
+
+// Guards: a cut that holds whole merges moves them with their spans, as Google Sheets does, and one
+// undo puts them back; a cut through a merge, or onto one, is still refused. Bug: a merged title
+// could not be cut at all, or it lands as one wide cell's text beside empty cells, or the undo
+// leaves the merge at its new place.
+test("a cut holding whole merges moves them with their spans, and one undo puts them back", () => {
+  const merged = () =>
+    modelWorkbook([{ id: "s1", name: "Budget", pos: "V", sheet: table([["r1", "G", '<td colspan="2">wide</td><td hidden></td><td>z</td>'], ["r2", "V", '<td rowspan="2">tall</td><td>b2</td>'], ["r3", "l", "<td hidden></td><td>b3</td>"], ["r4", "t", ""]]) }]);
+  const span = (wb, r, c) => {
+    const b = wb.sheets()[0].backing;
+    const cell = b.cell(b.rowIndex(r), b.colIndex(c));
+    return cell === null ? null : [cell.text ?? "", cell.colspan ?? 1, cell.rowspan ?? 1, cell.hidden === true];
+  };
+  const html = (wb) => tableHtml(wb.sheets()[0].backing.sheet);
+  const wb = merged();
+  const start = html(wb);
+  const out = applyWorkbook(wb, move(["r1", "r2", "r3"], ["a", "b"], { sheet: "s1", rows: ["r2", "r3", "r4"], cols: ["b", "c"] }), {});
+  expect(out.out).toBe("applied");
+  expect([span(wb, "r2", "b"), span(wb, "r2", "c"), span(wb, "r3", "b"), span(wb, "r4", "b"), span(wb, "r3", "c")]).toEqual([["wide", 2, 1, false], ["", 1, 1, true], ["tall", 1, 2, false], ["", 1, 1, true], ["b2", 1, 1, false]]);
+  expect([span(wb, "r1", "a"), span(wb, "r1", "b")]).toEqual([null, null]);
+  const after = html(wb);
+  const undo = applyWorkbook(wb, out.inverse, {});
+  expect(undo.out).toBe("applied");
+  expect(html(wb)).toBe(start);
+  expect(applyWorkbook(wb, undo.inverse, {}).out).toBe("applied");
+  expect(html(wb)).toBe(after);
+
+  const shifted = merged();
+  expect(applyWorkbook(shifted, move(["r1"], ["a", "b"], { sheet: "s1", rows: ["r1"], cols: ["b", "c"] }), {}).out).toBe("applied");
+  expect([span(shifted, "r1", "a"), span(shifted, "r1", "b"), span(shifted, "r1", "c")]).toEqual([null, ["wide", 2, 1, false], ["", 1, 1, true]]);
+
+  const refused = (rows, cols, to) => applyWorkbook(merged(), move(rows, cols, { sheet: "s1", ...to }), {});
+  expect(refused(["r1"], ["b"], { rows: ["r4"], cols: ["a"] })).toMatchObject({ out: "refused", code: "merge_cut" });
+  expect(refused(["r2"], ["a"], { rows: ["r4"], cols: ["a"] })).toMatchObject({ out: "refused", code: "merge_cut" });
+  expect(refused(["r4"], ["b"], { rows: ["r1"], cols: ["b"] })).toMatchObject({ out: "refused", code: "merge_cut" });
+});
+
+// Guards: a dropdown or conditional format partly inside a cut splits as Google Sheets splits it.
+// Bug: the rule kept its whole range, so the moved cells lost their dropdown and the cells that
+// took their place got one they never had.
+test("a cut takes the part of a rule inside it to the new place, the rest stays as rules of their own, and undo gives the rule back whole", () => {
+  const style = "background-color:#fde2e1";
+  const rules = [
+    { id: "pick", pos: "G", kind: "list", range: "A1:A4", items: ["ink", "paper"] },
+    { id: "hot", pos: "V", kind: "when", range: "A1:B4", test: "formula", f: "=A1>1", style },
+    { id: "tick", pos: "l", kind: "check", range: "A3:A" },
+  ];
+  const list = (wb, id) => wb.sheets().find((tab) => tab.id === id).backing.rules().map((rule) => [rule.id, rule.range, ...(rule.f === undefined ? [] : [rule.f])]);
+  const wb = book();
+  wb.sheets()[0].backing.setRules(rules);
+  const out = applyWorkbook(wb, move(["r2", "r3"], ["a"], { sheet: "s1", rows: ["r2", "r3"], cols: ["c"] }));
+  expect(out.out).toBe("applied");
+  const after = list(wb, "s1");
+  expect(after).toEqual([
+    ["pick", "C2:C3"], ["pick-1", "A1"], ["pick-2", "A4"],
+    ["hot", "C2:C3", "=C2>1"], ["hot-1", "A1:B1", "=A1>1"], ["hot-2", "A4:B4", "=A4>1"], ["hot-3", "B2:B3", "=B2>1"],
+    ["tick", "C3"], ["tick-1", "A4:A"],
+  ]);
+  const undo = applyWorkbook(wb, out.inverse);
+  expect(undo.out).toBe("applied");
+  expect(wb.sheets()[0].backing.rules()).toEqual(rules);
+  expect(applyWorkbook(wb, undo.inverse).out).toBe("applied");
+  expect(list(wb, "s1")).toEqual(after);
+
+  const other = book();
+  other.sheets()[0].backing.setRules(rules);
+  const away = applyWorkbook(other, move(["r2", "r3"], ["a"], { sheet: "s2", rows: ["x1", "x2"], cols: ["b"] }));
+  expect([list(other, "s1"), list(other, "s2")]).toEqual([
+    [["pick-1", "A1"], ["pick-2", "A4"], ["hot-1", "A1:B1", "=A1>1"], ["hot-2", "A4:B4", "=A4>1"], ["hot-3", "B2:B3", "=B2>1"], ["tick-1", "A4:A"]],
+    [["pick", "B1:B2"], ["hot", "B1:B2", "=B1>1"], ["tick", "B2"]],
+  ]);
+  expect(applyWorkbook(other, away.inverse).out).toBe("applied");
+  expect([other.sheets()[0].backing.rules(), list(other, "s2")]).toEqual([rules, []]);
 });
 
 // Guards: a formula rule goes to another tab only when every cell it reads goes with it, since a

@@ -14,15 +14,25 @@ const VALID = { locale: (value) => REGIONS.includes(value) };
 const plainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 // The browser languages a launch region answers for: its own tag, and for the regions named by a
-// language alone, that language and its home country ("de", "de-DE"). A language spoken with other
-// marks elsewhere ("de-CH", "es-MX", "pt-PT") names no region.
+// language alone, that language and its home country ("de", "de-DE").
 const LANGUAGES = new Map(REGIONS.flatMap((tag) => (tag.includes("-") ? [[tag.toLowerCase(), tag]] : [[tag, tag], [`${tag}-${tag}`, tag]])));
 LANGUAGES.set("en", EN_US.tag);
+// The first launch region of each language ("pt" is Brazil), and English spoken outside the
+// launch regions, which reads dates day first as the United Kingdom does ("en-IN", "en-ZA").
+const FIRST = new Map(REGIONS.map((tag) => [tag.split("-")[0], tag]).reverse());
+const OTHER_ENGLISH = "en-GB";
 
-// The launch region a browser language names ("de-DE" is "de"), or null: a new file's creator's
-// region.
+// The region a new file takes from its creator's browser language: the launch region it names
+// ("de-DE" is "de"), else the first one with the same language ("de-CH" is "de", "pt-PT" is
+// "pt-BR"), else the United States.
 export function regionFor(language) {
-  return typeof language === "string" ? LANGUAGES.get(language.toLowerCase()) ?? null : null;
+  if (typeof language !== "string") return EN_US.tag;
+  const [lang, ...subtags] = language.toLowerCase().split(/[-_]/);
+  const area = subtags.find((subtag) => /^(?:[a-z]{2}|\d{3})$/.test(subtag));
+  const named = LANGUAGES.get(area === undefined ? lang : `${lang}-${area}`);
+  if (named !== undefined) return named;
+  if (lang === "en" && area !== undefined) return OTHER_ENGLISH;
+  return FIRST.get(lang) ?? EN_US.tag;
 }
 
 // The settings as stored: known keys with valid values other than their default, in key order.

@@ -1,10 +1,10 @@
 /**
  * @jest-environment node
  */
-import { EN_US, localeOf, localeTags, shownOf } from "../../src/grid/locales.js";
+import { EN_US, localeOf, localeTags, shownOf, timeCodes } from "../../src/grid/locales.js";
 import { fromLocalFormula, toLocalFormula } from "../../src/grid/locale-text.js";
 import { REGIONS } from "../../src/grid/settings.js";
-import { US } from "../../src/grid/format.js";
+import { formatValue, isBuiltin, US } from "../../src/grid/format.js";
 
 // Guards: every launch region the File menu offers reads and shows as itself. Bug: en-GB, en-IE,
 // en-CA, en-AU and en-NZ are missing from the table, so a British file falls back to the United
@@ -14,23 +14,28 @@ test("every launch region has its own entry", () => {
   expect([...localeTags()].sort()).toEqual([...REGIONS].sort());
 });
 
-// Guards: the codes a region's Date, Time and Currency presets and its typed dates get. Bug: a
-// preset applies the United States code in every region, so a German file shows 3/14/2026.
+// Guards: the codes a region's Date, Time and Currency presets and its typed dates get, which are
+// Google Sheets' own for that locale. Bug: a preset applies the United States code in every region,
+// so a German file shows 3/14/2026; or a region drops Google's leading zeros, so a British file
+// shows 4/3/2026 where Google shows 04/03/2026.
 test.each([
-  ["en-US", "m/d/yyyy", "h:mm AM/PM", "$"],
-  ["en-GB", "d/m/yyyy", "h:mm", "£"],
-  ["en-IE", "d/m/yyyy", "h:mm", "€"],
-  ["en-CA", "m/d/yyyy", "h:mm AM/PM", "$"],
-  ["en-AU", "d/m/yyyy", "h:mm AM/PM", "$"],
-  ["en-NZ", "d/m/yyyy", "h:mm AM/PM", "$"],
-  ["de", "d.m.yyyy", "h:mm", "€"],
-  ["fr", "d/m/yyyy", "h:mm", "€"],
-  ["es", "d/m/yyyy", "h:mm", "€"],
-  ["it", "d/m/yyyy", "h:mm", "€"],
-  ["nl", "d-m-yyyy", "h:mm", "€"],
-  ["pt-BR", "d/m/yyyy", "h:mm", "R$"],
-])("%s presets", (tag, date, time, mark) => {
-  expect(localeOf(tag).codes).toEqual({ date, datetime: `${date} h:mm`, time, timeSeconds: time.replace("h:mm", "h:mm:ss"), currency: `${mark}#,##0.00` });
+  ["en-US", "m/d/yyyy", "h", "h:mm AM/PM", "$", "3/4/2026 6:00:00"],
+  ["en-GB", "dd/mm/yyyy", "hh", "hh:mm", "£", "04/03/2026 06:00:00"],
+  ["en-IE", "dd/mm/yyyy", "hh", "hh:mm", "€", "04/03/2026 06:00:00"],
+  ["en-CA", "yyyy-mm-dd", "h", "h:mm AM/PM", "$", "2026-03-04 6:00:00"],
+  ["en-AU", "d/m/yyyy", "h", "h:mm AM/PM", "$", "4/3/2026 6:00:00"],
+  ["en-NZ", "d/mm/yyyy", "h", "h:mm AM/PM", "$", "4/03/2026 6:00:00"],
+  ["de", "dd.mm.yyyy", "hh", "hh:mm", "€", "04.03.2026 06:00:00"],
+  ["fr", "dd/mm/yyyy", "hh", "hh:mm", "€", "04/03/2026 06:00:00"],
+  ["es", "d/m/yyyy", "h", "h:mm", "€", "4/3/2026 6:00:00"],
+  ["it", "dd/mm/yyyy", "hh", "hh:mm", "€", "04/03/2026 06:00:00"],
+  ["nl", "dd-mm-yyyy", "hh", "hh:mm", "€", "04-03-2026 06:00:00"],
+  ["pt-BR", "dd/mm/yyyy", "hh", "hh:mm", "R$", "04/03/2026 06:00:00"],
+])("%s presets", (tag, date, hour, time, mark, shown) => {
+  const { codes } = localeOf(tag);
+  expect(codes).toEqual({ date, datetime: `${date} ${hour}:mm`, datetimeSeconds: `${date} ${hour}:mm:ss`, time, timeSeconds: time.replace(":mm", ":mm:ss"), currency: `${mark}#,##0.00` });
+  expect(timeCodes(localeOf(tag)).every(isBuiltin)).toBe(true);
+  expect(formatValue(46085.25, codes.datetimeSeconds)).toBe(shown);
 });
 
 // Guards: the marks a region shows numbers with, and where its money mark sits. Bug: shown text

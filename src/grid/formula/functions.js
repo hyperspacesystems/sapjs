@@ -12,6 +12,7 @@ import { DATE_FUNCTIONS } from "./date-functions.js";
 import { LOOKUP_FUNCTIONS } from "./lookup.js";
 import { TEXT_FUNCTIONS } from "./text-functions.js";
 import { refused } from "./lift.js";
+import { keyOf, lineOf, placesOf, scanned } from "./search.js";
 import { clean, eachNumber, fixed, numberArgs, numbers } from "./args.js";
 import { ERRORS, arrayOf, asRange, compare, error, isBlank, wildcard, isError, isRange, single, toBool, toNumber } from "./values.js";
 
@@ -65,9 +66,38 @@ function criterion(raw) {
   return (value) => typeof value === "string" && holds(compare(value, operand));
 }
 
+// The key a criterion's matches are indexed under (search.js), or undefined when it needs a scan:
+// an operator other than "=", a wildcard, a blank or an error code.
+function criterionKey(raw) {
+  raw = single(raw);
+  if (typeof raw === "number" || typeof raw === "boolean") return keyOf(raw);
+  if (typeof raw !== "string") return undefined;
+  const op = /^(<=|>=|<>|<|>|=)/.exec(raw)?.[0] ?? "";
+  const rest = raw.slice(op.length);
+  if ((op !== "" && op !== "=") || rest === "" || ERRORS.includes(rest.toUpperCase()) || /[*?~]/.test(rest)) return undefined;
+  if (NUMERIC.test(rest.trim())) return keyOf(Number(rest.trim()));
+  const upper = rest.toUpperCase();
+  return upper === "TRUE" || upper === "FALSE" ? upper === "TRUE" : keyOf(rest);
+}
+const criterionKeys = (value) => [keyOf(value), typeof value === "string" && NUMERIC.test(value.trim()) ? keyOf(Number(value.trim())) : undefined];
+
+// COUNTIF, SUMIF and AVERAGEIF lifted on their criterion: the range is read once and indexed, and
+// each criterion finds its cells from the index, or by a scan the budget pays for.
+function liftedMatching(first, raw, test, ctx) {
+  const cells = lineOf(first, "cells", () => {
+    const out = [];
+    for (let i = 0; i < first.innerHeight; i++) for (let j = 0; j < first.innerWidth; j++) out.push(first.get(i, j));
+    return out;
+  }, ctx);
+  if (isError(cells)) return cells;
+  const key = criterionKey(raw);
+  const places = key === undefined ? scanned(cells, test, ctx) : placesOf(cells, "criteria", criterionKeys, key, test, ctx);
+  return isError(places) ? places : places.map((k) => [Math.floor(k / first.innerWidth), k % first.innerWidth]);
+}
+
 // The cells of `first` where every criterion pair holds: pairs is [range, criterion, ...]. Each
 // range must have the shape of the first one. Returns a list of [i, j], or an error.
-function matching(pairs) {
+function matching(pairs, ctx) {
   if (pairs.length === 0 || pairs.length % 2 !== 0) return error("#N/A");
   // A range that is an error (a deleted tab's #REF!) is that error, never zero matches.
   for (let k = 0; k < pairs.length; k += 2) if (isError(pairs[k])) return pairs[k];
@@ -80,10 +110,13 @@ function matching(pairs) {
     if (isError(test)) return test;
     tests.push([range, test]);
   }
-  const found = [];
-  for (let i = 0; i < first.innerHeight; i++) {
-    for (let j = 0; j < first.innerWidth; j++) {
-      if (tests.every(([range, test]) => test(range.get(i, j)))) found.push([i, j]);
+  const found = ctx?.lifted === true && tests.length === 1 ? liftedMatching(first, pairs[1], tests[0][1], ctx) : [];
+  if (isError(found)) return found;
+  if (!(ctx?.lifted === true && tests.length === 1)) {
+    for (let i = 0; i < first.innerHeight; i++) {
+      for (let j = 0; j < first.innerWidth; j++) {
+        if (tests.every(([range, test]) => test(range.get(i, j)))) found.push([i, j]);
+      }
     }
   }
   // The places past the tab's edge are blank in every range of the same shape.
@@ -109,8 +142,8 @@ function totalAt(range, cells) {
 // The range totalled must have the criteria's shape. For SUMIF and AVERAGEIF the engine hands a sum
 // range of another shape already stretched from its first cell, as Sheets does, with the stretched
 // cells in its graph; SUMIFS and AVERAGEIFS show #VALUE! for one, as Sheets does.
-const ifs = (target, pairs, average) => {
-  const cells = matching(pairs);
+const ifs = (target, pairs, average, ctx) => {
+  const cells = matching(pairs, ctx);
   if (isError(cells)) return cells;
   if (isError(target)) return target;
   const totalled = asRange(target);
@@ -280,11 +313,11 @@ const FUNCTIONS = new Map([
   ["SQRT", fixed(1, (x) => (x < 0 ? error("#NUM!") : Math.sqrt(x)), [undefined])],
   ["CEILING", fixed(2, (x, f) => (f === 0 ? 0 : x > 0 && f < 0 ? error("#NUM!") : clean(Math.ceil(clean(x / f)) * f)), [undefined, 1])],
   ["FLOOR", fixed(2, (x, f) => (f === 0 ? error("#DIV/0!") : x > 0 && f < 0 ? error("#NUM!") : clean(Math.floor(clean(x / f)) * f)), [undefined, 1])],
-  ["SUMIF", { run: (args) => (args.length < 2 || args.length > 3 ? error("#N/A") : ifs(args[2] ?? args[0], [args[0], args[1]], false)) }],
+  ["SUMIF", { run: (args, ctx) => (args.length < 2 || args.length > 3 ? error("#N/A") : ifs(args[2] ?? args[0], [args[0], args[1]], false, ctx)) }],
   ["SUMIFS", { run: (args) => (args.length < 3 ? error("#N/A") : ifs(args[0], args.slice(1), false)) }],
-  ["COUNTIF", { run: (args) => { if (args.length !== 2) return error("#N/A"); const cells = matching(args); return isError(cells) ? cells : cells.length + cells.outside; } }],
+  ["COUNTIF", { run: (args, ctx) => { if (args.length !== 2) return error("#N/A"); const cells = matching(args, ctx); return isError(cells) ? cells : cells.length + cells.outside; } }],
   ["COUNTIFS", { run: (args) => { const cells = matching(args); return isError(cells) ? cells : cells.length + cells.outside; } }],
-  ["AVERAGEIF", { run: (args) => (args.length < 2 || args.length > 3 ? error("#N/A") : ifs(args[2] ?? args[0], [args[0], args[1]], true)) }],
+  ["AVERAGEIF", { run: (args, ctx) => (args.length < 2 || args.length > 3 ? error("#N/A") : ifs(args[2] ?? args[0], [args[0], args[1]], true, ctx)) }],
   ["AVERAGEIFS", { run: (args) => (args.length < 3 ? error("#N/A") : ifs(args[0], args.slice(1), true)) }],
   ["IF", { run: (args) => {
     if (args.length < 2 || args.length > 3) return error("#N/A");

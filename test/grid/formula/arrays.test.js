@@ -4,6 +4,7 @@
 import { applyWorkbook } from "../../../src/grid/index.js";
 import { createEngine } from "../../../src/grid/formula/engine.js";
 import { addFunctions } from "../../../src/grid/formula/functions.js";
+import { PACK } from "../../../src/grid/formula/pack.js";
 import { modelWorkbook } from "../../../src/grid/workbook-backing.js";
 import { gridModel } from "../../../src/grid/codec/read.js";
 import { tableHtml } from "../../../src/grid/codec/write.js";
@@ -13,12 +14,17 @@ const rows = (n) => ({
   isRange: true,
   height: n,
   width: 1,
+  innerHeight: n,
+  innerWidth: 1,
+  outside: 0,
   get: (i) => (i < n ? i + 1 : null),
   forEach(visit) {
     for (let i = 0; i < n; i++) visit(i + 1, i, 0);
   },
 });
-const remove = addFunctions([["TESTSEQ", { run: ([n]) => rows(typeof n === "number" ? n : 1) }]]);
+let reads = 0;
+const counted = (n) => ({ ...rows(n), get: (i) => { reads += 1; return i < n ? i + 1 : null; } });
+const remove = addFunctions([["TESTSEQ", { run: ([n]) => rows(typeof n === "number" ? n : 1) }], ["TESTREADS", { run: ([n]) => counted(n) }]]);
 afterAll(() => remove());
 
 const text = (value) => ({ text: value });
@@ -192,6 +198,69 @@ test("the arrays of one recalculation share a cell budget, and ROW or SORT of a 
   expect(refused).toEqual(refused.map(() => ({ error: "#NUM!", reason: "workbook-size" })));
   const huge = open(sheetOf(2, 3, { "0,1": formula("=SUM(ARRAYFORMULA(ROW(A1:A9999999)))"), "0,2": formula("=ROWS(SORT(A1:A9999999))") }));
   expect([huge.engine.result("s1", "r1", "c2"), huge.engine.result("s1", "r1", "c3")]).toEqual([{ error: "#NUM!" }, { error: "#NUM!" }]);
+});
+
+// Guards: a lifted lookup or COUNTIF reads the range it searches once, not once per key, and the
+// recalculation budget pays for what it reads. Bug: ARRAYFORMULA(VLOOKUP(keys, table, 2, FALSE))
+// scanned the whole table again for every key at no cost to the budget, so 15,000 keys kept a room
+// host busy for over 30 seconds.
+test("a lifted lookup or COUNTIF reads its range once per formula, not once per key", () => {
+  const formulas = [
+    "=SUM(ARRAYFORMULA(VLOOKUP(TESTSEQ(400),TESTREADS(400),1,FALSE)))",
+    "=SUM(ARRAYFORMULA(MATCH(TESTSEQ(400),TESTREADS(400))))",
+    "=SUM(ARRAYFORMULA(MATCH(TESTSEQ(400),TESTREADS(400),0)))",
+    "=SUM(ARRAYFORMULA(XLOOKUP(TESTSEQ(400),TESTREADS(400),TESTSEQ(400))))",
+    "=SUM(ARRAYFORMULA(COUNTIF(TESTREADS(400),TESTSEQ(400))))",
+  ];
+  for (const f of formulas) {
+    reads = 0;
+    const { engine } = open(sheetOf(1, 1, { "0,0": formula(f) }));
+    expect([f, engine.result("s1", "r1", "c1"), reads < 3 * 400]).toEqual([f, f.includes("COUNTIF") ? 400 : 80200, true]);
+  }
+});
+
+// Guards: the index a lifted lookup or COUNTIF uses finds what one call per key finds, on unsorted
+// data of mixed kinds, in every match mode. Bug: an index that sorts or folds text differently from
+// the scan gives another row.
+test("a lifted lookup or COUNTIF gives what one call per key gives, on unsorted data of mixed kinds", () => {
+  const values = [3, "b", 1, "A", true, 7, "a", 2, "ß", 5, null, "B", 0.1 + 0.2, "ẞ", 4, "5", " 5", 9];
+  const keys = [0, 1, 2, 3, 4, 5, 6, 8, 10, 0.3, "a", "b", "c", "ß", "ẞ", "a*", "?", true, false, "5", "<4", ">=b", "<>a"];
+  const cells = {};
+  values.forEach((value, r) => { cells[`${r},0`] = value === null ? null : typeof value === "number" ? { text: String(value), n: true } : typeof value === "boolean" ? { text: String(value).toUpperCase(), b: true } : text(value); });
+  keys.forEach((key, r) => { cells[`${r},1`] = typeof key === "number" ? { text: String(key), n: true } : typeof key === "boolean" ? { text: String(key).toUpperCase(), b: true } : text(key); });
+  const n = keys.length;
+  const calls = ["VLOOKUP(#,A1:A18,1,FALSE)", "VLOOKUP(#,A1:A18,1)", "MATCH(#,A1:A18,0)", "MATCH(#,A1:A18,1)", "MATCH(#,A1:A18,-1)", "XLOOKUP(#,A1:A18,A1:A18,,0,-1)", "XLOOKUP(#,A1:A18,A1:A18,,2)", "COUNTIF(A1:A18,#)", "SUMIF(A1:A18,#,A1:A18)"];
+  calls.forEach((call, k) => {
+    cells[`0,${2 + 2 * k}`] = formula(`=ARRAYFORMULA(${call.replace("#", `B1:B${n}`)})`);
+    for (let r = 0; r < n; r++) cells[`${r},${3 + 2 * k}`] = formula(`=${call.replace("#", `B${r + 1}`)}`);
+  });
+  const height = Math.max(values.length, n);
+  const width = 2 + 2 * calls.length;
+  const sheet = { cols: Array.from({ length: width }, (_, c) => ({ id: `c${c + 1}`, pos: `P${String(c).padStart(2, "0")}` })), rows: Array.from({ length: height }, (_, r) => ({ id: `r${r + 1}`, pos: `P${String(r).padStart(2, "0")}`, cells: [] })) };
+  for (const [at, cell] of Object.entries(cells)) {
+    const [r, c] = at.split(",").map(Number);
+    while (sheet.rows[r].cells.length < c) sheet.rows[r].cells.push(null);
+    sheet.rows[r].cells[c] = cell;
+  }
+  const { wb } = open(sheet);
+  const b = wb.sheets()[0].backing;
+  calls.forEach((call, k) => {
+    const lifted = Array.from({ length: n }, (_, r) => b.cell(r, 2 + 2 * k)?.text ?? "");
+    const each = Array.from({ length: n }, (_, r) => b.cell(r, 3 + 2 * k)?.text ?? "");
+    expect([call, lifted]).toEqual([call, each]);
+  });
+});
+
+// Guards: SPLIT counts against the array caps like every other array function. Bug: SPLIT built and
+// counted 320,000 parts, past the 200,000-cell cap, at no cost to the recalculation budget.
+test("SPLIT of more parts than an array may hold shows #NUM!", () => {
+  const removePack = addFunctions(PACK);
+  try {
+    const { engine } = open(sheetOf(1, 2, { "0,0": formula('=COLUMNS(SPLIT(SUBSTITUTE(REPT("a",40000),"a","a,a,a,a,a,a,a,a,"),","))'), "0,1": formula('=COLUMNS(SPLIT(REPT("a,",1000),","))') }));
+    expect([engine.result("s1", "r1", "c1"), engine.result("s1", "r1", "c2")]).toEqual([{ error: "#NUM!" }, 1000]);
+  } finally {
+    removePack();
+  }
 });
 
 // Bug: cells an array gave up woke only formulas that read them, never an array they had blocked, so

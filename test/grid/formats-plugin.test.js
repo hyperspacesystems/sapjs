@@ -1,6 +1,7 @@
 // Format codes beyond the built-in list, through numfmt once the formatter is added.
 import { addFormatter, fmtKind, formatValue } from "../../src/grid/format.js";
 import { numfmtFormatter } from "../../src/grid/numfmt-formatter.js";
+import { localeOf, shownOf } from "../../src/grid/locales.js";
 
 let remove;
 beforeAll(() => {
@@ -23,6 +24,18 @@ test("custom codes show their text, dates use the core's serials, and out-of-ran
 
 // Bug this guards: every custom code had one fixed kind, so a custom date code was edited as a
 // plain number.
+// Guards: a custom code shows the region's group and decimal marks, as the built-in codes do, with
+// month names in English as theirs are. Bug: the formatter dropped the region, so '#,##0.0 "kg"'
+// showed 1,234.5 kg in a German file beside 1.234,5 under the built-in codes.
+test("a custom code shows the region's group and decimal marks", () => {
+  const de = shownOf(localeOf("de"));
+  const fr = shownOf(localeOf("fr"));
+  expect(formatValue(1234.5, '#,##0.0 "kg"', de)).toBe("1.234,5 kg");
+  expect(formatValue(1234567.5, '#,##0.00 "m"', fr)).toBe(`1${fr.group}234${fr.group}567,50 m`);
+  expect(formatValue(46095.5, "mmmm d h:mm", de)).toBe("March 14 12:00");
+  expect(formatValue(1234.5, '#,##0.0 "kg"')).toBe("1,234.5 kg");
+});
+
 test("a custom code has the kind of what it shows", () => {
   expect([fmtKind('0.00 "kg"'), fmtKind("dddd, mmmm d, yyyy"), fmtKind('0.0% "up"'), fmtKind('@" ID"'), fmtKind("not a [code")]).toEqual(["number", "date", "percent", "text", "unknown"]);
 });

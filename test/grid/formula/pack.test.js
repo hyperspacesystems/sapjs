@@ -127,18 +127,6 @@ const CASES = [
   ["=TYPE(1=1)", 4],
   ["=TYPE(D1)", 16],
   ["=TYPE(C1:C2)", 64],
-  ['=REGEXMATCH("Apple pie","^a")', false],
-  ['=REGEXMATCH("Apple pie","(?i)^a")', true],
-  ['=REGEXMATCH("aa","(a)\\1")', "#REF!"],
-  ['=REGEXMATCH("a","(")', "#REF!"],
-  // Bug: a group that repeats a part of varying length, itself repeated, backtracks without end in
-  // JavaScript: ^([A-Za-z]+ ?)+$ took 2.5 s on a 27-letter name with a digit, doubling per letter.
-  ['=REGEXMATCH("Ana Ana Ana1","^([A-Za-z]+ ?)+$")', "#VALUE!"],
-  ['=REGEXMATCH("ab ab","^(?:(a)*b ?){1,}$")', "#VALUE!"],
-  ['=REGEXMATCH("colorcolour","^(colou?r)+$")', true],
-  ['=REGEXMATCH("555-123-4567","^(\\d{3}-){2}\\d{4}$")', true],
-  ['=REGEXMATCH("(aa))","[(]a+[)]+")', true],
-  ['=REGEXMATCH("(aa))","\\(a+\\)+")', true],
 ];
 
 let remove;

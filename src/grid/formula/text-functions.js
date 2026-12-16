@@ -185,7 +185,8 @@ export const TEXT_FUNCTIONS = [
     if (typeof value === "number") return value;
     if (isBlank(value)) return 0;
     if (typeof value !== "string") return error("#VALUE!");
-    const read = parseInput(neutralInput(value, locale)).content;
+    const local = neutralInput(value, locale);
+    const read = typeof local === "string" ? parseInput(local).content : null;
     if (typeof read === "number") return read;
     const plain = toNumber(value);
     return isError(plain) ? error("#VALUE!") : plain;

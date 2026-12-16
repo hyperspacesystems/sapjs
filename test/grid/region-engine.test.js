@@ -28,6 +28,38 @@ test("the same formulas in a United States file", () => {
   expect(results(engine)).toEqual(["1,234.50", { error: "#VALUE!" }, { error: "#VALUE!" }, 2.5, "125.0%"]);
 });
 
+// Guards: VALUE and DATEVALUE read a text that starts with "=" as no number in every region, so
+// IFERROR catches it. Bug: in a decimal-comma region the text went through the formula reader,
+// which gives null for "=1.5", and the engine threw a TypeError that stopped the file and room saves.
+test('VALUE and DATEVALUE of a text starting with "=" are #VALUE! in a decimal-comma region', () => {
+  const wb = modelWorkbook([{ id: "s1", name: "Data", pos: "A", sheet: {
+    cols: [{ id: "c1", pos: "A" }, { id: "c2", pos: "B" }, { id: "c3", pos: "C" }],
+    rows: [{ id: "r1", pos: "A", cells: [{ text: "=1.5", t: true }, { f: "=IFERROR(VALUE(A1), 0)", text: "" }, { f: '=DATEVALUE("=1,5")', text: "" }] }],
+  } }], { locale: "de" });
+  const engine = createEngine(wb);
+  engine.load();
+  expect([engine.result("s1", "r1", "c2"), engine.result("s1", "r1", "c3")]).toEqual([0, { error: "#VALUE!" }]);
+});
+
+// Guards: SPLIT reads its parts as numbers with the file's decimal mark, also after a region change.
+// Bug: SPLIT read only "1.5", so =SUMME(SPLIT("1,5;2,5"; ";")) in a German file totalled 0.
+test("SPLIT reads numbers with the file's decimal mark", () => {
+  const book = (settings) => modelWorkbook([{ id: "s1", name: "Data", pos: "A", sheet: {
+    cols: [{ id: "c1", pos: "A" }],
+    rows: [{ id: "r1", pos: "A", cells: [{ f: '=SUM(SPLIT("1,5;2,5;1.5", ";"))', text: "" }] }],
+  } }], settings);
+  const de = book({ locale: "de" });
+  const engine = createEngine(de);
+  engine.load();
+  expect(engine.result("s1", "r1", "c1")).toBe(4);
+  const us = book();
+  const usEngine = createEngine(us);
+  usEngine.load();
+  expect(usEngine.result("s1", "r1", "c1")).toBe(1.5);
+  applyWorkbook(us, { v: 1, t: "settings", set: { locale: "de" } }, { engine: usEngine });
+  expect(usEngine.result("s1", "r1", "c1")).toBe(4);
+});
+
 // Guards: a region change computes again what reads the region and redraws every result, and its
 // undo puts the old results back. Bug: the engine keeps the region it loaded with, so TEXT shows
 // the old region's marks until the file is opened again.

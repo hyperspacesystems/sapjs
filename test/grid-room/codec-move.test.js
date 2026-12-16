@@ -62,6 +62,21 @@ test("a coworker's formula admitted just before the cut follows the cells, and t
   expect(cur(doc, "r1", "c")).toEqual({ f: "=B2*3" });
 });
 
+// Guards: a room applies a cut that holds a whole merge as the page does, and its undo puts the
+// merge back. Bug: the room refuses the paste the page made, or its undo leaves the merge at the
+// place.
+test("a cut holding a whole merge moves it in the room, and the undo gives the bytes back", () => {
+  const doc = { tabs: [{ id: "s1", name: "Budget", pos: "G", sheet: table(["a", "b", "c", "d"], [["r1", '<td colspan="2">Title</td><td hidden></td>'], ["r2", "<td>x</td>"], ["r3", ""]]) }] };
+  const before = bytes(doc);
+  const out = codec.apply(doc, { v: 1, t: "move", sheet: "s1", rows: ["r1"], cols: ["a", "b"], to: { sheet: "s1", rows: ["r3"], cols: ["c", "d"] } });
+  expect(out.out).toBe("applied");
+  const cell = (r, c) => doc.tabs[0].sheet.rows[r].cells[c] ?? null;
+  expect([cell(2, 2)?.text, cell(2, 2)?.colspan, cell(2, 3)?.hidden, cell(0, 0)?.colspan]).toEqual(["Title", 2, true, undefined]);
+  expect(codec.validate(undoOf(out))).toBe(true);
+  expect(codec.apply(doc, undoOf(out)).out).toBe("applied");
+  expect(bytes(doc)).toBe(before);
+});
+
 // Bug: an undo that writes back the values it took drops a coworker's edit to a moved cell.
 test("a coworker's edit to a moved cell travels back with it on undo", () => {
   const doc = book();
@@ -180,7 +195,7 @@ test("the conflict card shows what a move writes at its place and that the cells
 
 // Bug: a cut leaves its dropdown and its color rule on the emptied cells, and the place's checkbox
 // stays on the pasted cells, so the cells do not look the same at their place.
-test("a cut carries the rules wholly inside it, drops those wholly inside its place, and undo gives the file back byte for byte", () => {
+test("a cut carries the rules wholly inside it, splits one partly inside it, drops those wholly inside its place, and undo and redo give the file back byte for byte", () => {
   const doc = book();
   doc.tabs[0].sheet.rules = [
     { id: "ka", pos: "G", kind: "list", range: "B1:B2", items: ["ink", "paper"] },
@@ -194,11 +209,16 @@ test("a cut carries the rules wholly inside it, drops those wholly inside its pl
   expect(doc.tabs[0].sheet.rules).toEqual([
     { id: "ka", pos: "G", kind: "list", range: "D1:D2", items: ["ink", "paper"] },
     { id: "kb", pos: "H", kind: "when", range: "D1:D2", test: "formula", f: "=D1>$A$4", style: "background-color:#fde2e1" },
-    { id: "kc", pos: "I", kind: "check", range: "B1:B4" },
+    { id: "kc", pos: "I", kind: "check", range: "D1:D2" },
+    { id: "kc-1", pos: "I", kind: "check", range: "B3:B4" },
   ]);
+  const moved = bytes(doc);
   expect(codec.validate(undoOf(out))).toBe(true);
-  expect(codec.apply(doc, undoOf(out)).out).toBe("applied");
+  const undo = codec.apply(doc, undoOf(out));
+  expect(undo.out).toBe("applied");
   expect(bytes(doc)).toBe(start);
+  expect(codec.apply(doc, undoOf(undo)).out).toBe("applied");
+  expect(bytes(doc)).toBe(moved);
 });
 
 // Bug: a cut to another tab leaves its dropdown on the emptied cells; one that took the id of a

@@ -3,8 +3,11 @@
 // it finds what Sheets' binary search finds on sorted data. Only values of the key's kind (number,
 // text, boolean) are compared; text compares without case.
 import { asRange, compare, error, isBlank, isError, single, toBool, toNumber, wildcard } from "./values.js";
+import { keyOf, lineOf, placesOf, scanned, sortedPlace } from "./search.js";
 
 const kind = (value) => (typeof value === "number" ? "n" : typeof value === "string" ? "s" : typeof value === "boolean" ? "b" : null);
+const keysOf = (value) => [keyOf(value)];
+const WILD = /[*?~]/;
 
 // The values of a one-row or one-column range, in order; null for a range of more than one of each.
 function line(range) {
@@ -15,16 +18,21 @@ function line(range) {
   return out;
 }
 
-// The index of key in values, or -1. mode 0: equal (wildcards with `wild`); 1: equal or the next
-// smaller in an ascending list; -1: equal or the next larger in a descending list.
-function find(values, key, mode, wild = false) {
+// The first place of key in a line ({ values } from `lineOf`), or -1, or the budget's #NUM!.
+// mode 0: equal (wildcards with `wild`); 1: equal or the next smaller in an ascending list; -1: equal
+// or the next larger in a descending list. A lifted line answers from its index (search.js).
+function find(line, key, mode, ctx, wild = false) {
   const want = kind(key);
   // A blank key finds nothing, as in Sheets: it never matches an empty row or an error.
   if (want === null) return -1;
   if (mode === 0) {
     const pattern = wild && want === "s" ? wildcard(key) : null;
-    return values.findIndex((value) => (pattern ? typeof value === "string" && pattern.test(value) : kind(value) === want && compare(value, key) === 0));
+    const test = (value) => (pattern ? typeof value === "string" && pattern.test(value) : kind(value) === want && compare(value, key) === 0);
+    const found = line.lifted === true && !(pattern && WILD.test(key)) ? placesOf(line, "keys", keysOf, keyOf(key), test, ctx, { first: true }) : scanned(line, test, ctx, { first: true });
+    return isError(found) ? found : found[0] ?? -1;
   }
+  if (line.lifted === true) return sortedPlace(line, key, kind, mode);
+  const values = line.values;
   let found = -1;
   for (let k = 0; k < values.length; k++) {
     if (kind(values[k]) !== want) continue;
@@ -81,7 +89,7 @@ const position = (value) => {
 // VLOOKUP and HLOOKUP: `across` is HLOOKUP, which searches the first row.
 function tableLookup(across) {
   return {
-    run(args) {
+    run(args, ctx) {
       if (args.length < 3 || args.length > 4) return error("#N/A");
       const key = single(args[0]);
       if (isError(key)) return key;
@@ -93,8 +101,10 @@ function tableLookup(across) {
       if (isError(sorted)) return sorted;
       if (index < 1) return error("#VALUE!");
       if (index > (across ? table.height : table.width)) return error("#REF!");
-      const keys = across ? line(part(table, 0, 0, 1, table.width)) : line(part(table, 0, 0, table.height, 1));
-      const at = find(keys, key, sorted ? 1 : 0, true);
+      const keys = lineOf(table, across ? "row" : "col", () => (across ? line(part(table, 0, 0, 1, table.width)) : line(part(table, 0, 0, table.height, 1))), ctx);
+      if (isError(keys)) return keys;
+      const at = find(keys, key, sorted ? 1 : 0, ctx, true);
+      if (isError(at)) return at;
       if (at === -1) return error("#N/A");
       return across ? table.get(index - 1, at) : table.get(at, index - 1);
     },
@@ -104,17 +114,20 @@ function tableLookup(across) {
 export const LOOKUP_FUNCTIONS = [
   ["VLOOKUP", tableLookup(false)],
   ["HLOOKUP", tableLookup(true)],
-  ["MATCH", { run: (args) => {
+  ["MATCH", { run: (args, ctx) => {
     if (args.length < 2 || args.length > 3) return error("#N/A");
     const failure = whole(2)(args);
     if (failure) return failure;
     const key = single(args[0]);
     if (isError(key)) return key;
-    const values = line(asRange(args[1]));
-    if (values === null) return error("#N/A");
+    const range = asRange(args[1]);
+    const values = lineOf(range, "line", () => line(range), ctx);
+    if (isError(values)) return values;
+    if (values.values === null) return error("#N/A");
     const type = args.length === 3 ? position(args[2]) : 1;
     if (isError(type)) return type;
-    const at = find(values, key, Math.sign(type), true);
+    const at = find(values, key, Math.sign(type), ctx, true);
+    if (isError(at)) return at;
     return at === -1 ? error("#N/A") : at + 1;
   } }],
   // A row or column of 0 picks the whole column or row: a formula shows it as an array, and a
@@ -134,13 +147,16 @@ export const LOOKUP_FUNCTIONS = [
     if (col > 0 && range.height === 1) return range.get(0, col - 1);
     return part(range, row > 0 ? row - 1 : 0, col > 0 ? col - 1 : 0, row > 0 ? 1 : range.height, col > 0 ? 1 : range.width);
   } }],
-  ["XLOOKUP", { run: (args) => {
+  ["XLOOKUP", { run: (args, ctx) => {
     if (args.length < 3 || args.length > 6) return error("#N/A");
     const key = single(args[0]);
     if (isError(key)) return key;
     if (isError(args[1])) return args[1];
     if (isError(args[2])) return args[2];
-    const values = line(asRange(args[1]));
+    const range = asRange(args[1]);
+    const read = lineOf(range, "line", () => line(range), ctx);
+    if (isError(read)) return read;
+    const values = read.values;
     if (values === null) return error("#VALUE!");
     const result = asRange(args[2]);
     // The result range runs the lookup range's length, or the answer would come from another row.
@@ -152,10 +168,18 @@ export const LOOKUP_FUNCTIONS = [
     if (![0, 1, -1, 2].includes(mode) || ![1, -1, 2, -2].includes(search)) return error("#VALUE!");
     let at;
     if (mode === 0 || mode === 2) {
-      const order = search < 0 ? values.map((_, k) => values.length - 1 - k) : values.map((_, k) => k);
       const pattern = mode === 2 && typeof key === "string" ? wildcard(key) : null;
-      at = order.find((k) => (pattern ? typeof values[k] === "string" && pattern.test(values[k]) : kind(values[k]) === kind(key) && compare(values[k], key) === 0)) ?? -1;
-    } else at = nearest(values, key, mode);
+      const test = (value) => (pattern ? typeof value === "string" && pattern.test(value) : kind(value) === kind(key) && compare(value, key) === 0);
+      const way = search < 0 ? { last: true } : { first: true };
+      const indexed = read.lifted === true && kind(key) !== null && !(pattern && WILD.test(key));
+      const found = indexed ? placesOf(read, "keys", keysOf, keyOf(key), test, ctx, way) : scanned(read, test, ctx, way);
+      if (isError(found)) return found;
+      at = found[0] ?? -1;
+    } else {
+      const paid = scanned(read, () => false, ctx);
+      if (isError(paid)) return paid;
+      at = nearest(values, key, mode);
+    }
     if (at === -1) return args.length > 3 && !isBlank(args[3]) ? args[3] : error("#N/A");
     const byRow = asRange(args[1]).width === 1;
     if (byRow) return result.width === 1 ? result.get(at, 0) : part(result, at, 0, 1, result.width);
@@ -170,7 +194,7 @@ export const LOOKUP_FUNCTIONS = [
     if (isError(key)) return key;
     const search = asRange(args[1]);
     const across = search.width > search.height;
-    const keys = line(across ? part(search, 0, 0, 1, search.width) : part(search, 0, 0, search.height, 1));
+    const keys = { values: line(across ? part(search, 0, 0, 1, search.width) : part(search, 0, 0, search.height, 1)) };
     const at = find(keys, key, 1);
     if (at === -1) return error("#N/A");
     if (args.length === 2) return across ? search.get(search.height - 1, at) : search.get(at, search.width - 1);

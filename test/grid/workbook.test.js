@@ -509,6 +509,41 @@ test("a whole-width sort that pushes a formula above row 1 gives it back whole o
   expect(unstaled(bytes(wb))).toBe(unstaled(before));
 });
 
+// Guards (P2-Q2): a row moved inside a total's range leaves the range on the same rows, as a rule's
+// range is, and the total keeps its value. Bug: the range's top end followed its row, so dragging
+// row 1 below row 2 turned =SUM(B1:B5) into =SUM(B2:B5) and the total dropped the row that slid up.
+test("a row moved inside a total's range keeps the range whole, the total's value, and undo and redo give the text back", () => {
+  const wb = book();
+  const engine = createEngine(wb);
+  engine.load();
+  const before = unstaled(bytes(wb));
+  const moved = applyWorkbook(wb, { v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "s1r1", pos: "BV" }] }, { engine });
+  expect(moved.out).toBe("applied");
+  expect([formulaAt(wb, "s1", "s1r6", "s1c2"), engine.result("s1", "s1r6", "s1c2")]).toEqual(["=SUM(B1:B5)", 150]);
+  const undo = applyWorkbook(wb, moved.inverse, { engine });
+  expect(unstaled(bytes(wb))).toBe(before);
+  applyWorkbook(wb, undo.inverse, { engine });
+  expect([formulaAt(wb, "s1", "s1r6", "s1c2"), engine.result("s1", "s1r6", "s1c2")]).toEqual(["=SUM(B1:B5)", 150]);
+  engine.dispose();
+});
+
+// Guards (P2-Q2): a row moved far out of a range leaves it, and the undo gives the formula's exact
+// text back, also after a coworker's edit. Bug: the move back carried the shrunk range again, so
+// =SUM(B2:B3) came home as =SUM(B2:B2).
+test("a row moved out of a range leaves it, and undo after a coworker's edit gives the exact text back", () => {
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: sheetOf("s1", 5, 2, { "0,1": number(10), "1,1": number(20), "2,1": number(30), "4,1": { text: "", f: "=SUM(B2:B3)" } }) }]);
+  const moved = applyWorkbook(wb, { v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "s1r3", pos: "9" }] });
+  expect(formulaAt(wb, "s1", "s1r5", "s1c2")).toBe("=SUM(B3:B3)");
+  expect(applyWorkbook(wb, { v: 1, t: "set", sheet: "s1", cells: [["s1r4", "s1c1", "note"]] }).out).toBe("applied");
+  const undo = applyWorkbook(wb, moved.inverse);
+  expect(formulaAt(wb, "s1", "s1r5", "s1c2")).toBe("=SUM(B2:B3)");
+  const redo = applyWorkbook(wb, undo.inverse);
+  expect(formulaAt(wb, "s1", "s1r5", "s1c2")).toBe("=SUM(B3:B3)");
+  expect(applyWorkbook(wb, { v: 1, t: "insertRows", sheet: "s1", rows: [{ id: "s1r0", pos: "1" }] }).out).toBe("applied");
+  expect(applyWorkbook(wb, redo.inverse).out).toBe("applied");
+  expect(formulaAt(wb, "s1", "s1r5", "s1c2")).toBe("=SUM(B3:B4)");
+});
+
 const ruled = (rules, rows = 40, cols = 3) => {
   const sheet = sheetOf("s1", rows, cols);
   sheet.rules = rules;
@@ -713,13 +748,57 @@ test("undoing a paste that grew the sheet gives a rule past the edge its old row
   expect(rulesOf(wb).map((one) => one.range)).toEqual(["B2:B40"]);
 });
 
-test("moving a row inside a rule's range leaves the range where it is", () => {
-  const rule = { id: "k", pos: "V", kind: "check", range: "C2:C40" };
-  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled([rule]) }]);
-  const out = applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "40:40", "1"));
+// Bug: a move left every rule where it was, so the moved row lost its checkbox and its highlight
+// and the row it landed on took them.
+test("a moved row carries its checkbox and its conditional format, and the undo takes them back", () => {
+  const rules = [
+    { id: "k", pos: "V", kind: "check", range: "C5" },
+    { id: "w", pos: "W", kind: "when", range: "A5:C5", test: "formula", f: "=$A5>3", style: "color:#c00000" },
+  ];
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled(rules) }]);
+  const out = applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "5:5", "2"));
   expect(out.out).toBe("applied");
-  expect(rulesOf(wb).map((one) => one.range)).toEqual(["C2:C40"]);
+  expect(rulesOf(wb).map((one) => [one.range, one.f])).toEqual([["C2", undefined], ["A2:C2", "=$A2>3"]]);
+  expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
+  expect(rulesOf(wb)).toEqual(rules);
 });
+
+test("rows moved inside a rule's range leave the range whole, and a block moved whole takes its rule along", () => {
+  const rule = { id: "k", pos: "V", kind: "list", range: "C2:C40", items: ["Open", "Done"] };
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled([rule]) }]);
+  expect(applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "10:12", "3")).out).toBe("applied");
+  expect(rulesOf(wb).map((one) => one.range)).toEqual(["C2:C40"]);
+
+  const block = { id: "b", pos: "V", kind: "check", range: "C2:C4" };
+  const other = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled([block]) }]);
+  expect(applyWorkbook(other, buildMoveRows(tabOf(other, "s1").backing, "2:4", "11")).out).toBe("applied");
+  expect(rulesOf(other).map((one) => one.range)).toEqual(["C8:C10"]);
+});
+
+// Bug: a range kept by place gave the header row, which the move pushed down, the column's checkbox.
+test("moving a row out of a rule's range gives the rule to no row it did not cover", () => {
+  const rule = { id: "k", pos: "V", kind: "check", range: "C2:C20" };
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled([rule], 20) }]);
+  const out = applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "20:20", "1"));
+  expect(out.out).toBe("applied");
+  expect(rulesOf(wb).map((one) => one.range)).toEqual(["C3:C20"]);
+  expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
+  expect(rulesOf(wb).map((one) => one.range)).toEqual(["C2:C20"]);
+});
+
+test("a moved column carries its dropdown, and a dropdown's source follows the cells it names", () => {
+  const rules = [
+    { id: "x", pos: "V", kind: "list", range: "B2:B9", source: "D2:D4" },
+    { id: "y", pos: "W", kind: "list", range: "C2:C9", items: ["Open", "Done"] },
+  ];
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled(rules, 40, 4) }]);
+  const out = applyWorkbook(wb, buildMoveCols(tabOf(wb, "s1").backing, "B:B", "E"));
+  expect(out.out).toBe("applied");
+  expect(rulesOf(wb).map((one) => [one.range, one.source])).toEqual([["D2:D9", "C2:C4"], ["B2:B9", undefined]]);
+  expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
+  expect(rulesOf(wb)).toEqual(rules);
+});
+
 
 test("a conditional format comparing each row with the row above keeps working when rows come and go", () => {
   const rule = { id: "w", pos: "V", kind: "when", range: "A2:D40", test: "formula", f: "=$A2<>$A1", style: "background-color:#fde2e1" };

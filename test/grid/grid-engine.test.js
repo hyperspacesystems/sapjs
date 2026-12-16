@@ -2,6 +2,7 @@ import { tableHtml } from "../../src/grid/codec/write.js";
 import { createGrid, createSheets } from "../../src/grid/grid.js";
 import { GridRefused } from "../../src/grid/ops.js";
 import gridFunctions from "../../src/plugins/grid-functions.js";
+import gridRegex from "../../src/plugins/grid-regex.js";
 import gridPlugin from "../../src/plugins/grid.js";
 import Sap from "../../src/sap.js";
 
@@ -222,6 +223,20 @@ test("installing grid-functions computes a sheet's waiting formulas and tells th
   Sap.grid(tables[0]).on("change", (event) => heard.push(event.source));
   Sap.use(gridFunctions);
   expect([textAt(root, "s1", 0, 0), heard]).toEqual(["7.071067812", ["derived"]]);
+});
+
+// Bug this guards: the pattern functions, a plugin of their own, added nothing the grid's engine
+// reads, so =REGEXMATCH stayed #NAME? after the plugin loaded.
+test("installing grid-regex computes a sheet's waiting pattern formulas", () => {
+  Sap.use(gridPlugin);
+  const root = page();
+  Sap.grid.sheets(root);
+  const budget = Sap.grid(tableIn(root, "s1"));
+  budget.set("A1", '=REGEXMATCH(A6,"^To")');
+  budget.set("A2", '=REGEXREPLACE(A6,"t","T")');
+  expect([textAt(root, "s1", 0, 0), textAt(root, "s1", 1, 0)]).toEqual(["#NAME?", "#NAME?"]);
+  Sap.use(gridRegex);
+  expect([textAt(root, "s1", 0, 0), textAt(root, "s1", 1, 0)]).toEqual(["TRUE", "ToTal"]);
 });
 
 // Bug this guards: a rebuild of the page's sheets (another tab renamed a tab) left the old engine

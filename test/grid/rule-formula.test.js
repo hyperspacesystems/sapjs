@@ -77,3 +77,15 @@ test("a rule area past the last row is cut at the edge of the tab", () => {
   const grid = tab();
   expect(grid.ruleMatches("=B2>1", "B2:B99")).toEqual([[true], [true], [true], [false]]);
 });
+
+
+// Guards: one pass of a rule over its range shares the recalculation budget, as the engine's
+// formulas do, so a rule that builds a large array at every cell stops matching past it instead of
+// keeping the page busy. Bug: rule formulas had no budget, so a range of such cells built hundreds
+// of millions of array cells in one paint.
+test("a formula rule's arrays share one budget per pass over its range", () => {
+  const grid = tab();
+  const painted = grid.ruleMatches("=SUM(SEQUENCE(190000))>0", "A1:C5").flat();
+  expect(painted.filter(Boolean).length).toBe(10);
+  expect(painted.slice(10).every((on) => on === false)).toBe(true);
+});

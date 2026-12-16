@@ -155,7 +155,8 @@ export const DATE_FUNCTIONS = [
   ["DATEDIF", call(3, 3, [day, day, text], ([start, end, unit]) => datedif(start, end, unit))],
   ["DAYS", call(2, 2, [day, day], ([end, start]) => end - start)],
   ["DATEVALUE", call(1, 1, [text], ([value], ctx) => {
-    const read = parseInput(neutralInput(value, localeOf(ctx.locale))).content;
+    const local = neutralInput(value, localeOf(ctx.locale));
+    const read = typeof local === "string" ? parseInput(local).content : null;
     return typeof read === "number" ? Math.floor(read) : error("#VALUE!");
   })],
   ["NETWORKDAYS", call(2, 3, [day, day, (arg) => arg], ([start, end, extra]) => {

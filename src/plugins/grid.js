@@ -63,8 +63,8 @@ export default {
       // The values a host's menus offer for fonts, font sizes, vertical places, rotations,
       // currencies, chart legends and colors, and regions: each one the codec keeps.
       vocabulary: VOCABULARY,
-      // The launch region a browser language names, or null: the region a new file takes from the
-      // person who makes it (`regionFor(navigator.language)`).
+      // The launch region for a browser language, the United States when none shares its language:
+      // the region a new file takes from the person who makes it (`regionFor(navigator.language)`).
       regionFor,
       // What a region shows numbers with (its group and decimal marks and where a money mark sits), as
       // `formatValue` takes it third: a region tag ("de") or the object `grid.region()` gives.

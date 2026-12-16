@@ -95,11 +95,11 @@ export function fromLocalFormula(text, locale) {
 const MONEY = /^([+-]?)\s*(R\$|[$£€])\s*(.*)$|^(.*?)\s*(R\$|[$£€])$/;
 
 // The code a typed date gets in this region: `parseInput` gives the month-first codes, and a
-// German file shows 14.3.2026 as typed, under d.m.yyyy.
+// German file shows 14.03.2026 as typed, under dd.mm.yyyy.
 export function typedFmt(fmt, locale) {
   if (fmt === "m/d/yyyy") return locale.codes.date;
   if (fmt === "m/d/yyyy h:mm") return locale.codes.datetime;
-  if (fmt === "m/d/yyyy h:mm:ss") return `${locale.codes.date} h:mm:ss`;
+  if (fmt === "m/d/yyyy h:mm:ss") return locale.codes.datetimeSeconds;
   return fmt;
 }
 

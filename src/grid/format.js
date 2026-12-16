@@ -42,15 +42,27 @@ const CODES = new Map([
   ["h:mm:ss", { kind: "time", text: (date, c) => `${c.h}:${pad(c.m, 2)}:${pad(c.s, 2)}` }],
   ["h:mm AM/PM", { kind: "time", text: (date, c) => `${hour12(c)}:${pad(c.m, 2)} ${half(c)}` }],
   ["h:mm:ss AM/PM", { kind: "time", text: (date, c) => `${hour12(c)}:${pad(c.m, 2)}:${pad(c.s, 2)} ${half(c)}` }],
-  ["m/d/yyyy h:mm", { kind: "datetime", text: (date, c) => `${date.m}/${date.d}/${pad(date.y, 4)} ${c.h}:${pad(c.m, 2)}` }],
-  ["m/d/yyyy h:mm:ss", { kind: "datetime", text: (date, c) => `${date.m}/${date.d}/${pad(date.y, 4)} ${c.h}:${pad(c.m, 2)}:${pad(c.s, 2)}` }],
+  ["hh:mm", { kind: "time", text: (date, c) => `${pad(c.h, 2)}:${pad(c.m, 2)}` }],
+  ["hh:mm:ss", { kind: "time", text: (date, c) => `${pad(c.h, 2)}:${pad(c.m, 2)}:${pad(c.s, 2)}` }],
 ]);
 
+// A one-letter part shows its number as it is, a two-letter one with a leading zero.
+const part = (n, token) => (token.length === 2 ? pad(n, 2) : String(n));
+
+// Day-first dates as the launch regions write them: 4/3/2026, 04/03/2026 and New Zealand's 4/03/2026.
 for (const sep of ["/", ".", "-"]) {
-  const day = (date) => `${date.d}${sep}${date.m}${sep}${pad(date.y, 4)}`;
-  CODES.set(`d${sep}m${sep}yyyy`, { kind: "date", text: day });
-  CODES.set(`d${sep}m${sep}yyyy h:mm`, { kind: "datetime", text: (date, c) => `${day(date)} ${c.h}:${pad(c.m, 2)}` });
-  CODES.set(`d${sep}m${sep}yyyy h:mm:ss`, { kind: "datetime", text: (date, c) => `${day(date)} ${c.h}:${pad(c.m, 2)}:${pad(c.s, 2)}` });
+  for (const [d, m] of [["d", "m"], ["dd", "mm"], ["d", "mm"]]) {
+    CODES.set(`${d}${sep}${m}${sep}yyyy`, { kind: "date", text: (date) => `${part(date.d, d)}${sep}${part(date.m, m)}${sep}${pad(date.y, 4)}` });
+  }
+}
+
+// Every numeric date with a 24-hour time to the minute or the second, its hour plain or padded.
+for (const [fmt, { kind, text }] of [...CODES]) {
+  if (kind !== "date" || fmt.includes("mmm")) continue;
+  for (const h of ["h", "hh"]) {
+    CODES.set(`${fmt} ${h}:mm`, { kind: "datetime", text: (date, c) => `${text(date)} ${part(c.h, h)}:${pad(c.m, 2)}` });
+    CODES.set(`${fmt} ${h}:mm:ss`, { kind: "datetime", text: (date, c) => `${text(date)} ${part(c.h, h)}:${pad(c.m, 2)}:${pad(c.s, 2)}` });
+  }
 }
 
 const code = (fmt) => (typeof fmt === "string" ? CODES.get(fmt) : undefined);

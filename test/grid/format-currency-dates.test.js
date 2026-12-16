@@ -34,6 +34,13 @@ test.each([
   [46095.5, "d/m/yyyy h:mm", "14/3/2026 12:00", "datetime"],
   [46095.75, "d.m.yyyy h:mm:ss", "14.3.2026 18:00:00", "datetime"],
   [46095.25, "d-m-yyyy h:mm", "14-3-2026 6:00", "datetime"],
+  [46085, "dd/mm/yyyy", "04/03/2026", "date"],
+  [46085, "dd.mm.yyyy", "04.03.2026", "date"],
+  [46085, "d/mm/yyyy", "4/03/2026", "date"],
+  [46085.25, "dd-mm-yyyy hh:mm", "04-03-2026 06:00", "datetime"],
+  [46085.75, "yyyy-mm-dd hh:mm:ss", "2026-03-04 18:00:00", "datetime"],
+  [0.25, "hh:mm", "06:00", "time"],
+  [0.25, "hh:mm:ss", "06:00:00", "time"],
 ])("formatValue(%s, %s) is %s", (value, fmt, text, kind) => {
   expect(formatValue(value, fmt)).toBe(text);
   expect(fmtKind(fmt)).toBe(kind);

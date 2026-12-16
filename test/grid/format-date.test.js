@@ -134,7 +134,7 @@ describe("format-date", () => {
   });
 
   test("unknown codes", () => {
-    for (const fmt of ["dd/mm/yyyy", "yyyy", "h:mm a"]) {
+    for (const fmt of ["dd/mm/yy", "yyyy", "h:mm a"]) {
       expect(formatValue(46095, fmt)).toBe(null);
       expect(fmtKind(fmt)).toBe("unknown");
       expect(isBuiltin(fmt)).toBe(false);

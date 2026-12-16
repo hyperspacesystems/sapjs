@@ -682,7 +682,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     const reshaped = [...rowChanges, ...colChanges].some((change) => RESHAPING.has(change.kind));
     check();
     revision += 1;
-    const event = emit({ source: "api", action, inverse: out.inverse, cells, rows, cols, structure: reshaped || remerges(action) || parts.length > 0 || tabsChanged });
+    const event = emit({ source: "api", action, inverse: out.inverse, cells, rows, cols, structure: reshaped || remerges(action) || (action.t === "move" && out.changed.structure) || parts.length > 0 || tabsChanged });
     schedule(table);
     heard();
     return event;
@@ -721,7 +721,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
         const list = target?.cols();
         return target === undefined || row >= target.rows().length || col >= list.length ? null : effectiveFmt(target.cell(row, col), list[col]);
       };
-      const inferred = inferFmt(parsed.content.f, fmtHere, fileRegion().codes.date, fileRegion().codes.timeSeconds);
+      const inferred = inferFmt(parsed.content.f, fmtHere, fileRegion().codes);
       if (inferred !== null) parsed = { ...parsed, fmt: inferred };
     }
     const fmt = formats ? adoptFmt(effective, column?.fmt ?? null, parsed.fmt) : undefined;
@@ -913,7 +913,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
       const typed = String(text ?? "").trim();
       if (typed === "") return null;
       const f = neutralInput(typed[0] === "=" ? typed : `=${typed}`, region());
-      return parse(f.slice(1)).error ? null : f;
+      return f === null || parse(f.slice(1)).error ? null : f;
     },
     ruleFormulaText: (f) => toLocalFormula(f, region()),
     // The region the Grid types and reads in, with its preset codes; and the region menu's step.

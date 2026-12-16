@@ -18,13 +18,14 @@ import { neutralInput } from "../locale-text.js";
 import { fmtKind, isBuiltin, onFormattersChanged } from "../format.js";
 import { frameOf } from "../workbook.js";
 import { compiler } from "./compile.js";
+import { MAX_RECALC_CELLS } from "./lift.js";
 import { bind, cornersUnordered, idsOf } from "./text.js";
 import { ERRORS, error, isError, isRange, sameValue, single } from "./values.js";
 
 const keyOf = (sheet, row, col) => `${sheet}\u0000${row}\u0000${col}`;
 const RESULT_FIELDS = ["f", "text", "v", "n", "t"];
 // The functions whose result depends on the file's region: they draw or read text in it.
-const REGIONAL = ["TEXT", "VALUE", "DATEVALUE", "HOUR", "MINUTE", "SECOND", "TIMEVALUE"];
+const REGIONAL = ["TEXT", "VALUE", "DATEVALUE", "HOUR", "MINUTE", "SECOND", "TIMEVALUE", "SPLIT"];
 const PLACE = /\b(?:ROW|COLUMN)\s*\(/i;
 
 // The serial a text names when a person types it into a cell in this region as a date, a time or
@@ -47,10 +48,7 @@ const RESHAPING = new Set(["insert", "delete", "move"]);
 const SPILL_PASSES = 10;
 // An array of more cells than this shows #NUM! instead of filling a tab no page could draw.
 export const MAX_ARRAY_CELLS = 200000;
-// The cells the arrays of one recalculation may build together, across the whole workbook: past it
-// an array shows #NUM! with `workbook-size`, so a few short formulas cannot keep a page or a room
-// host busy for minutes.
-export const MAX_RECALC_CELLS = 2000000;
+export { MAX_RECALC_CELLS };
 
 const lettersIndex = (letters) => {
   let n = 0;
@@ -1047,11 +1045,13 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
         }
       }
     }
-    // A region change redraws the REGIONAL formulas and every array, whose filled cells content.js
-    // leaves to the engine.
+    // A region change computes the REGIONAL formulas and every array again, whose filled cells
+    // content.js leaves to the engine, and draws every other result in the new region: a coworker's
+    // change reaches a page without the step's own redraw.
     if (regionMoved()) {
       for (const entry of formulas.values()) if (entry.calls.some((name) => REGIONAL.includes(name))) seeds.push(entry.key);
       for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
+      kept.push(...formulas.values());
     }
     if (reframed) for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
     if (reframed) for (const entry of dynamics) seeds.push(entry.key);

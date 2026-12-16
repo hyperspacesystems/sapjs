@@ -5,54 +5,9 @@ import { clock } from "../dates.js";
 import { numberArgs } from "./args.js";
 import { error, isError, isRange, single, toNumber, toText } from "./values.js";
 
-// The longest text a function builds, and the longest pattern and text REGEXMATCH reads.
+// The longest text a function builds.
 const MAX_TEXT = 50000;
-const MAX_PATTERN = 500;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
-// Sheets matches with RE2, which has no look-behind and no back reference; a pattern that uses
-// them is refused here as Sheets refuses it.
-const NOT_RE2 = /\(\?<[=!]|\\[1-9]|\\k</;
-
-// Whether a pattern repeats, a varying number of times, a group that itself repeats a part a varying
-// number of times, such as ([a-z]+ ?)+: JavaScript's matcher tries every way to split the text
-// between the two repeats, so a text that does not match takes time doubling with each character.
-// Sheets matches with RE2, which runs in linear time; here such a pattern is refused.
-function repeatsRepeat(source) {
-  const open = [];
-  let group = null;
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
-    let varies = ch === "*" || ch === "+";
-    if (ch === "{") {
-      const count = /^\{(\d*)(,?)(\d*)\}/.exec(source.slice(i));
-      if (count !== null) {
-        const min = Number(count[1] || 0);
-        const max = count[2] === "" ? min : count[3] === "" ? Infinity : Number(count[3]);
-        varies = max > 1 && max > min;
-        i += count[0].length - 1;
-      }
-    }
-    if (varies) {
-      if (group === true) return true;
-      if (open.length > 0) open[open.length - 1] = true;
-      group = null;
-    } else if (ch === "(") {
-      open.push(false);
-      group = null;
-    } else if (ch === ")") {
-      group = open.pop() ?? false;
-      if (group && open.length > 0) open[open.length - 1] = true;
-    } else {
-      if (ch === "\\") i += 1;
-      else if (ch === "[") {
-        i += source[i + 1] === "^" ? 2 : 1;
-        while (i < source.length && source[i] !== "]") i += source[i] === "\\" ? 2 : 1;
-      }
-      group = null;
-    }
-  }
-  return false;
-}
 
 const one = (count, body) => ({
   run(args) {
@@ -107,27 +62,6 @@ function numberValue(args) {
   return NUMBER.test(body) ? Number(body) / 100 ** percents : error("#VALUE!");
 }
 
-function regexMatch(text, pattern) {
-  const subject = toText(text);
-  if (isError(subject)) return subject;
-  let source = toText(pattern);
-  if (isError(source)) return source;
-  let flags = "u";
-  if (source.startsWith("(?i)")) {
-    source = source.slice(4);
-    flags += "i";
-  }
-  if (source.length > MAX_PATTERN || subject.length > MAX_TEXT || NOT_RE2.test(source)) return error("#REF!");
-  if (repeatsRepeat(source)) return error("#VALUE!", "regex-repeat");
-  let expression;
-  try {
-    expression = new RegExp(source, flags);
-  } catch {
-    return error("#REF!");
-  }
-  return expression.test(subject);
-}
-
 export const EVERYDAY = [
   ["TIME", { run(args) {
     if (args.length !== 3) return error("#N/A");
@@ -170,5 +104,4 @@ export const EVERYDAY = [
     const value = single(arg);
     return isError(value) ? 16 : typeof value === "boolean" ? 4 : typeof value === "string" ? 2 : 1;
   } }],
-  ["REGEXMATCH", one(2, regexMatch)],
 ];

@@ -48,7 +48,7 @@ test("a region change recodes the room's preset dates, and its revert puts each 
   const out = codec.apply(doc, { v: 1, t: "settings", set: { locale: "de" } });
   expect(out.out).toBe("applied");
   expect(codec.validate(out.inverse)).toBe(true);
-  expect([cell(0, 0), cell(0, 1), cell(1, 0)].map(({ fmt, text }) => [fmt, text])).toEqual([["d.m.yyyy", "14.3.2026"], ["d.m.yyyy", "14.3.2026"], ["d.m.yyyy", "14.3.2026"]]);
+  expect([cell(0, 0), cell(0, 1), cell(1, 0)].map(({ fmt, text }) => [fmt, text])).toEqual([["dd.mm.yyyy", "14.03.2026"], ["d.m.yyyy", "14.3.2026"], ["dd.mm.yyyy", "14.03.2026"]]);
   const copy = structuredClone(doc);
   expect(codec.apply(doc, out.inverse).out).toBe("applied");
   expect(codec.write(doc, RECORD)).toBe(before);
@@ -56,7 +56,7 @@ test("a region change recodes the room's preset dates, and its revert puts each 
   const revert = codec.apply(copy, out.inverse);
   expect(revert.out).toBe("applied");
   const row = (r) => copy.tabs[0].sheet.rows[r].cells.map((one) => one && [one.fmt, one.text]);
-  expect([row(0), row(1)[0]]).toEqual([[["m/d/yyyy", "3/14/2026"], ["d.m.yyyy", "14.3.2026"]], ["d.m.yyyy", "15.3.2026"]]);
+  expect([row(0), row(1)[0]]).toEqual([[["m/d/yyyy", "3/14/2026"], ["d.m.yyyy", "14.3.2026"]], ["dd.mm.yyyy", "15.03.2026"]]);
 });
 
 // Guards: the host's recalculation computes in the file's region. Bug: `results` builds its

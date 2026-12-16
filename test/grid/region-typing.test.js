@@ -53,13 +53,14 @@ test("text that only looks like money stays text", () => {
 // that region's short date code. Bug: 14/3/2026 is text in a British file, or 14.3.2026 gets the
 // month-first code and shows 3/14/2026.
 test.each([
-  ["de", "14.3.2026", "d.m.yyyy"],
-  ["en-GB", "14/3/2026", "d/m/yyyy"],
-  ["nl", "14-3-2026", "d-m-yyyy"],
-  ["fr", "14/3/2026 10:30", "d/m/yyyy h:mm"],
+  ["de", "14.3.2026", "dd.mm.yyyy"],
+  ["en-GB", "14/3/2026", "dd/mm/yyyy"],
+  ["nl", "14-3-2026", "dd-mm-yyyy"],
+  ["fr", "14/3/2026 10:30", "dd/mm/yyyy hh:mm"],
   ["en-AU", "14/3/2026 10:30:15", "d/m/yyyy h:mm:ss"],
+  ["en-NZ", "14/3/2026 10:30:15", "d/mm/yyyy h:mm:ss"],
   ["en-US", "3/14/2026", "m/d/yyyy"],
-  ["en-CA", "3/14/2026", "m/d/yyyy"],
+  ["en-CA", "3/14/2026", "yyyy-mm-dd"],
 ])("%s reads %s as 14 March 2026 with the code %s", (tag, text, fmt) => {
   const read = typed(text, tag);
   expect(Math.floor(read.content)).toBe(46095);
@@ -79,7 +80,7 @@ test("a date in the other order is not a date", () => {
 // neither sorts nor counts as a date.
 test.each(["en-GB", "en-IE", "en-AU", "en-NZ"])("%s reads month-name dates", (tag) => {
   for (const text of ["14 March 2026", "March 14, 2026", "14 Mar 2026"]) expect(typed(text, tag)).toEqual({ content: 46095, fmt: "mmm d, yyyy" });
-  expect(typed("14 March 2026 10:30", tag)).toEqual({ content: 46095.4375, fmt: "d/m/yyyy h:mm" });
+  expect(typed("14 March 2026 10:30", tag)).toEqual({ content: 46095.4375, fmt: { "en-GB": "dd/mm/yyyy hh:mm", "en-IE": "dd/mm/yyyy hh:mm", "en-AU": "d/m/yyyy h:mm", "en-NZ": "d/mm/yyyy h:mm" }[tag] });
   expect(parseInput(neutralInput("14 Mar", localeOf(tag)), { today: 46095 })).toEqual({ content: 46095, fmt: "mmm d, yyyy" });
   expect(typeof typed("3-4-2026 10:00 PM", tag).content).toBe("string");
 });

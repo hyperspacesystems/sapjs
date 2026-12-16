@@ -26,11 +26,11 @@ function page(tag, { stale = false } = {}) {
 test("a German file reads and shows German numbers, dates and money", () => {
   const { grid } = page("de");
   expect(grid.region().tag).toBe("de");
-  expect(grid.region().codes.date).toBe("d.m.yyyy");
+  expect(grid.region().codes.date).toBe("dd.mm.yyyy");
   grid.set("A2", "14.3.2026");
   grid.set("A3", "1.234,5");
   grid.set("A4", "5,00 €");
-  expect([grid.get("A2"), grid.cell("A2").fmt, grid.cell("A2").text]).toEqual([46095, "d.m.yyyy", "14.3.2026"]);
+  expect([grid.get("A2"), grid.cell("A2").fmt, grid.cell("A2").text]).toEqual([46095, "dd.mm.yyyy", "14.03.2026"]);
   expect([grid.get("A3"), grid.cell("A3").text, grid.input("A3")]).toEqual([1234.5, "1.234,5", "1234,5"]);
   expect([grid.get("A4"), grid.cell("A4").fmt, grid.cell("A4").text]).toEqual([5, "€#,##0.00", "5,00 €"]);
   expect(grid.cell("A1").text).toBe("1234.5");
@@ -45,10 +45,10 @@ test("a date formula shows its result in the file's date order", () => {
   grid.set("A2", "=DATE(2026,3,4)");
   grid.set("A3", "=NOW()");
   grid.set("A4", "=A2+1");
-  expect([grid.cell("A2").fmt, grid.cell("A2").text, grid.cell("A3").fmt, grid.cell("A4").text]).toEqual(["d/m/yyyy", "4/3/2026", "d/m/yyyy h:mm:ss", "5/3/2026"]);
+  expect([grid.cell("A2").fmt, grid.cell("A2").text, grid.cell("A3").fmt, grid.cell("A4").text]).toEqual(["dd/mm/yyyy", "04/03/2026", "dd/mm/yyyy hh:mm:ss", "05/03/2026"]);
   const german = page("de").grid;
   german.set("A2", "=DATUM(2026;3;4)");
-  expect([german.cell("A2").fmt, german.cell("A2").text]).toEqual(["d.m.yyyy", "4.3.2026"]);
+  expect([german.cell("A2").fmt, german.cell("A2").text]).toEqual(["dd.mm.yyyy", "04.03.2026"]);
 });
 
 // Guards: a time formula shows a time, in the file's clock, as Sheets shows =TIME(14,30,0) as
@@ -63,7 +63,7 @@ test("a time formula shows a time in the file's clock", () => {
     expect([grid.cell("A2").fmt, grid.cell("A2").text, grid.cell("A3").fmt, grid.cell("A3").text, grid.cell("A4").fmt]).toEqual(["h:mm:ss AM/PM", "2:30:00 PM", "h:mm:ss AM/PM", "2:30:00 PM", null]);
     const british = page("en-GB").grid;
     british.set("A2", "=TIME(14,30,0)");
-    expect([british.cell("A2").fmt, british.cell("A2").text]).toEqual(["h:mm:ss", "14:30:00"]);
+    expect([british.cell("A2").fmt, british.cell("A2").text]).toEqual(["hh:mm:ss", "14:30:00"]);
   } finally {
     remove();
   }
@@ -77,6 +77,7 @@ test("a rule's custom formula reads and shows in the file's region", () => {
   const german = page("de").grid;
   expect(german.ruleFormula("=ZÄHLENWENN($A:$A;$A2)>1,5")).toBe("=COUNTIF($A:$A,$A2)>1.5");
   expect(german.ruleFormulaText("=COUNTIF($A:$A,$A2)>1.5")).toBe("=ZÄHLENWENN($A:$A;$A2)>1,5");
+  expect(german.ruleFormula("=A1>1.5")).toBe(null);
   const { grid } = page();
   expect([grid.ruleFormula("$B2>100"), grid.ruleFormula(" =$B2>100 "), grid.ruleFormula("=$B2>"), grid.ruleFormula("=SUM(")]).toEqual(["=$B2>100", "=$B2>100", null, null]);
 });
@@ -88,7 +89,7 @@ test("CSV export and import follow the file's region", () => {
   const { grid } = page("de");
   expect(grid.toDelimited("A1:B1")).toBe("1234,5;2469");
   grid.importDelimited("1,5;14.3.2026", "A3");
-  expect([grid.get("A3"), grid.get("B3"), grid.cell("B3").fmt]).toEqual([1.5, 46095, "d.m.yyyy"]);
+  expect([grid.get("A3"), grid.get("B3"), grid.cell("B3").fmt]).toEqual([1.5, 46095, "dd.mm.yyyy"]);
   grid.setRange("A4", [[0.125, 46095]]);
   grid.format("A:A", { fmt: "0.0%" });
   grid.format("B:B", { fmt: "d.m.yyyy" });
@@ -131,7 +132,8 @@ test("a lone table types in its locale option and stores the neutral form", () =
 
 // Guards: a new file takes its creator's region only when the browser names one we launch with.
 // Bug: a Swiss or Mexican browser gets Germany or Spain, whose marks differ from theirs.
-test("regionFor names a launch region only for the browser languages that match it", () => {
+test("regionFor names the browser language's launch region, then the first one with the same language, then the United States", () => {
   expect(["de", "de-DE", "fr-FR", "en-GB", "en-gb", "pt-BR", "nl-NL", "es-ES", "it", "en-US", "en"].map(regionFor)).toEqual(["de", "de", "fr", "en-GB", "en-GB", "pt-BR", "nl", "es", "it", "en-US", "en-US"]);
-  expect(["de-CH", "es-MX", "pt-PT", "en-IN", "ja", "", null].map(regionFor)).toEqual([null, null, null, null, null, null, null]);
+  expect(["de-AT", "de-CH", "es-MX", "pt-PT", "pt", "fr-CA", "it-CH", "nl-BE", "en-IN", "en-ZA", "en-Latn-AU", "de_at"].map(regionFor)).toEqual(["de", "de", "es", "pt-BR", "pt-BR", "fr", "it", "nl", "en-GB", "en-GB", "en-AU", "de"]);
+  expect(["ja", "zh-Hans-CN", "", null, 7].map(regionFor)).toEqual(["en-US", "en-US", "en-US", "en-US", "en-US"]);
 });

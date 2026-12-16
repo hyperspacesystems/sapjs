@@ -31,7 +31,7 @@ test("a region change redraws every cell, and its undo puts the bytes back", () 
   const before = tableHtml(wb.sheets()[0].backing.sheet);
   const out = applyWorkbook(wb, { v: 1, t: "settings", set: { locale: "de" } });
   expect(out.out).toBe("applied");
-  expect(texts(wb)).toEqual([["1234,5", "5,00 €"], ["14.3.2026", "12,50 €"], ["Rent", "30.00 kg"]]);
+  expect(texts(wb)).toEqual([["1234,5", "5,00 €"], ["14.03.2026", "12,50 €"], ["Rent", "30.00 kg"]]);
   expect(wb.sheets()[0].backing.sheet.rows[0].cells[0]).toEqual({ text: "1234,5", n: true, v: "1234.5" });
   expect(out.changed.cells.map(({ row, col }) => row + col)).toEqual(["r1c1", "r1c2", "r2c1", "r2c2"]);
   expect(out.changed.cells.every(({ before, after }) => JSON.stringify(before) === JSON.stringify(after))).toBe(true);
@@ -58,8 +58,8 @@ test("a region change gives preset date and time codes the new region's, and its
   expect(out.out).toBe("applied");
   const sheet = () => wb.sheets()[0].backing.sheet;
   const fmts = () => [...sheet().rows.flatMap((row) => row.cells.map((cell) => cell.fmt ?? null)), sheet().cols[2].fmt];
-  expect(fmts()).toEqual(["d/m/yyyy", "h:mm", null, "d/m/yyyy h:mm:ss", "d/m/yyyy", "yyyy-mm-dd", "d/m/yyyy"]);
-  expect(texts(wb)).toEqual([["14/3/2026", "13:30", "14/3/2026"], ["14/3/2026 13:30:00", "14/3/2026", "2026-03-14"]]);
+  expect(fmts()).toEqual(["dd/mm/yyyy", "hh:mm", null, "dd/mm/yyyy hh:mm:ss", "d/m/yyyy", "yyyy-mm-dd", "dd/mm/yyyy"]);
+  expect(texts(wb)).toEqual([["14/03/2026", "13:30", "14/03/2026"], ["14/03/2026 13:30:00", "14/3/2026", "2026-03-14"]]);
   const after = tableHtml(sheet());
   const undo = applyWorkbook(wb, out.inverse);
   expect(undo.out).toBe("applied");

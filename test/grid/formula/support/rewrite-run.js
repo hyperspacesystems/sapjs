@@ -142,8 +142,14 @@ function randomAction(wb, rand) {
   if (k < 0.65) return buildInsertCols(b, colName(Math.floor(rand() * (m + 1))), 1, { newId });
   if (k < 0.75 && m > 3) return buildDeleteCols(b, colName(Math.floor(rand() * m)));
   const r = 1 + Math.floor(rand() * n);
-  return buildMoveRows(b, `${r}:${r}`, String(1 + Math.floor(rand() * (n + 1))));
+  const move = buildMoveRows(b, `${r}:${r}`, String(1 + Math.floor(rand() * (n + 1))));
+  if (move) MOVES.add(move);
+  return move;
 }
+
+// A move carries a formula range over the rows it covered, as it carries a rule's range, so a range a
+// move passed through can end on other rows afterwards (`carriedRefs`). Each run re-reads those.
+const MOVES = new WeakSet();
 
 const NAMES = ["Budget", "Notes tab", "Q1 2026", "Data", "Sheet's copy", "Totals", "A1"];
 
@@ -367,6 +373,11 @@ function runOnce(seed, { naive = false, strict = false, steps = STEPS, computing
           const touchesDead = delivered.refs.some((ref) => dead.has(ref[0]) || !frame.get(ref[0]) || ref.slice(1).some((id) => id !== null && dead.has(id)) || !alive(ref[0], ref[1], "rowAt") || !alive(ref[0], ref[3], "rowAt") || !alive(ref[0], ref[2], "colAt") || !alive(ref[0], ref[4], "colAt"));
           if (!touchesDead && now.get(key) !== want) return { seed, fail: "P7 a delayed set does not mean what its author bound", step, key, want, now: now.get(key) };
         }
+      }
+      if (MOVES.has(action)) {
+        const now = meanings(wb);
+        entry.prior = [...expect.keys()].filter((key) => now.has(key) && now.get(key) !== expect.get(key)).map((key) => [key, expect.get(key)]);
+        for (const [key] of entry.prior) expect.set(key, now.get(key));
       }
       log.push(entry);
     }

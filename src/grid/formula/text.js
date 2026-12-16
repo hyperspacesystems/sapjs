@@ -660,6 +660,24 @@ export function lossy(bound, after) {
   });
 }
 
+// A formula's text with each reference, and each #REF! that stands where one was, taken out: what
+// changes when someone edits the rest of the formula, read in any frame.
+export function skeletonOf(f) {
+  const src = f.slice(1);
+  const parsed = parse(src);
+  if (parsed.error) return null;
+  const spans = parsed.refs.map((node) => node.span);
+  for (const token of tokenize(src)) if (token.type === "err" && token.code === "#REF!") spans.push([token.start, token.end]);
+  spans.sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let at = 0;
+  for (const [start, end] of spans) {
+    out += src.slice(at, start) + "\u0001";
+    at = end;
+  }
+  return out + src.slice(at);
+}
+
 // A formula cut into its skeleton and its reference slots. A slot is a bound reference or a #REF!
 // that stands where one was. Each slot's key names what it points at, in any frame.
 export function slotsOf(f, homeId, frame) {

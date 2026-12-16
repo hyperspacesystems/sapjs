@@ -5,6 +5,10 @@
 import { arrayOf, error, isRange, single } from "./values.js";
 
 export const MAX_LIFTED_CELLS = 200000;
+// The cells the arrays of one recalculation may build together, across the whole workbook, and the
+// places its lifted searches may read: past it an array shows #NUM! with `workbook-size`, so a few
+// short formulas cannot keep a page or a room host busy for minutes.
+export const MAX_RECALC_CELLS = 2000000;
 
 // The #NUM! for an array of this many cells, or null when it may be built: one formula builds at
 // most MAX_LIFTED_CELLS, and the arrays of one recalculation together at most what the engine's
@@ -40,7 +44,7 @@ export function lifted(ctx, values, run, lifts = () => true) {
 const ALL = true;
 export const ELEMENTWISE = new Map([
   ...["ABS", "INT", "ROUND", "ROUNDUP", "ROUNDDOWN", "MOD", "POWER", "SQRT", "CEILING", "FLOOR"].map((name) => [name, ALL]),
-  ...["LEFT", "RIGHT", "MID", "LEN", "LOWER", "UPPER", "PROPER", "TRIM", "SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "TEXT", "VALUE", "EXACT", "REPT", "CHAR", "NUMBERVALUE", "REGEXMATCH", "HYPERLINK"].map((name) => [name, ALL]),
+  ...["LEFT", "RIGHT", "MID", "LEN", "LOWER", "UPPER", "PROPER", "TRIM", "SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "TEXT", "VALUE", "EXACT", "REPT", "CHAR", "NUMBERVALUE", "REGEXMATCH", "REGEXEXTRACT", "REGEXREPLACE", "HYPERLINK"].map((name) => [name, ALL]),
   ...["IF", "IFS", "IFERROR", "IFNA", "NOT", "ISBLANK", "ISNUMBER", "ISTEXT", "ISERROR", "ISNA", "ISLOGICAL", "ISEVEN", "ISODD", "SWITCH"].map((name) => [name, ALL]),
   ...["YEAR", "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "DATE", "EDATE", "EOMONTH", "DATEVALUE", "DAYS", "DATEDIF", "HOUR", "MINUTE", "SECOND", "TIME", "TIMEVALUE"].map((name) => [name, ALL]),
   ["VLOOKUP", [0, 2, 3]],

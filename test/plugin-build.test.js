@@ -52,7 +52,7 @@ async function until(done, ms = 4000) {
 
 test("build: a plugin the manifest names is written to dist/sap-plugins/ as a script that registers itself", () => {
   expect(built.status).toBe(0);
-  expect(built.stdout).toContain("and dist/sap-plugins/ (tally, grid-functions, grid-formats)");
+  expect(built.stdout).toContain("and dist/sap-plugins/ (tally, grid-functions, grid-formats, grid-regex)");
   const text = readFileSync(join(copy, "dist", "sap-plugins", "tally.js"), "utf8");
   expect(text.startsWith("(function(){")).toBe(true);
   expect(text.trimEnd().endsWith("w.Sap&&w.Sap.use&&w.Sap.use(d)})(SapPlugin.default);})();")).toBe(true);
@@ -125,7 +125,7 @@ test("today: this project ships the grid plugin and its two extensions, built an
   const empty = join(copy, "workspace-today");
   for (const folder of ["clayjs/entries", "clayjs/src/vendor", "hyperclayjs/src/vendor", "hyper-html-api/src/codecs"]) mkdirSync(join(empty, folder), { recursive: true });
   const wrote = execFileSync(process.execPath, [join(root, "scripts", "propagate.js"), "--root", empty], { encoding: "utf8" });
-  expect(wrote.trim().split("\n")).toHaveLength(14);
+  expect(wrote.trim().split("\n")).toHaveLength(16);
   const checked = execFileSync(process.execPath, [join(root, "scripts", "propagate.js"), "--root", empty, "--check"], { encoding: "utf8" });
   expect(checked.trim().split("\n").map((line) => line.replace("✓ in sync ", ""))).toEqual([
     "clayjs/entries/sap.js",
@@ -142,6 +142,8 @@ test("today: this project ships the grid plugin and its two extensions, built an
     "clayjs/entries/sap-plugins/grid-functions.js",
     "clayjs/src/vendor/sap-grid-formats.vendor.js",
     "clayjs/entries/sap-plugins/grid-formats.js",
+    "clayjs/src/vendor/sap-grid-regex.vendor.js",
+    "clayjs/entries/sap-plugins/grid-regex.js",
   ]);
   expect(readFileSync(join(empty, "clayjs", "entries", "sap-plugins", "grid.js"), "utf8")).toContain("w.Sap&&w.Sap.use&&w.Sap.use(d)");
 });

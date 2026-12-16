@@ -4,9 +4,12 @@
 
 import { numberArgs } from "./args.js";
 import { refused } from "./lift.js";
+import { localeOf } from "../locales.js";
 import { arrayOf, asRange, compare, error, isBlank, isError, rowsOf, single, toBool, toNumber, toText } from "./values.js";
 
-const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+// A number as SPLIT reads a part: the region's decimal mark, no group marks.
+const numberIn = (point) => new RegExp(`^[+-]?(?:\\d+(?:\\${point}\\d*)?|\\${point}\\d+)(?:[eE][+-]?\\d+)?$`);
+const NUMBERS = new Map([".", ","].map((point) => [point, numberIn(point)]));
 
 const keyOf = (values) => JSON.stringify(values.map((value) => (isError(value) ? ["e", value.error] : [typeof value, value])));
 
@@ -137,7 +140,7 @@ export const ARRAY_FUNCTIONS = new Map([
     if (isError(args[0])) return args[0];
     return tooMany(args[0], ctx) ?? arrayOf(columnsOf(rowsOf(args[0])));
   } }],
-  ["SPLIT", { run: (args) => {
+  ["SPLIT", { run: (args, ctx) => {
     if (args.length < 2 || args.length > 4) return error("#N/A");
     const text = toText(single(args[0]));
     if (isError(text)) return text;
@@ -152,6 +155,10 @@ export const ARRAY_FUNCTIONS = new Map([
     for (const mark of each ? [...delimiter] : [delimiter]) parts = parts.flatMap((part) => part.split(mark));
     if (dropEmpty) parts = parts.filter((part) => part !== "");
     if (parts.length === 0) return error("#VALUE!");
-    return arrayOf([parts.map((part) => (NUMBER.test(part.trim()) ? Number(part.trim()) : part))]);
+    const tooLong = refused(parts.length, ctx);
+    if (tooLong !== null) return tooLong;
+    const point = localeOf(ctx?.locale).point;
+    const number = NUMBERS.get(point);
+    return arrayOf([parts.map((part) => (number.test(part.trim()) ? Number(part.trim().replace(point, ".")) : part))]);
   } }],
 ]);
