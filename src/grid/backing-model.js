@@ -130,6 +130,15 @@ export function modelBacking(sheet, { sheetId = null } = {}) {
       else indexRows();
     },
 
+    // Puts the rows in the order of `ids`, which names every row once.
+    reorderRows(ids) {
+      const byId = new Map(store.rows.map((row) => [row.id, row]));
+      ids.forEach((id, i) => {
+        store.rows[i] = byId.get(id);
+      });
+      indexRows();
+    },
+
     // A column added after the last one moves no cell, as the DOM backing's does.
     insertCol(c, record) {
       const col = { id: record.id, pos: record.pos };

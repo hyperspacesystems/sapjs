@@ -1,6 +1,9 @@
 import { derive } from "../../src/grid/content.js";
 import { apply, fits, needs, creates, targets, validate, GridRefused } from "../../src/grid/ops.js";
 import { backing, bytesOf, keptEmpty, S, unstale } from "./support/ops-fixture.js";
+import { modelBacking } from "../../src/grid/backing-model.js";
+import { keysBetween } from "../../src/grid/codec/order-keys.js";
+import { normalizeSheet } from "../../src/grid/normalize.js";
 
 const plain = (options = {}) => backing({ formula: false, merge: false, ...options });
 const frozen = (options = {}) => plain({ frozen: 2, ...options });
@@ -538,4 +541,38 @@ test("undo of a row delete puts back a hand-written style", () => {
   expect(tall.out).toBe("applied");
   const undo = apply(dragged, tall.inverse, { derive });
   expect([undo.out, unstale(bytesOf(dragged))]).toEqual(["applied", start]);
+});
+
+// Bug: a changeRows that gave every row a new place (a sort) moved the rows one at a time, each move
+// walking the whole list, so a sort of 10,000 rows froze the page for half a minute.
+test("a changeRows that gives many rows new places reorders them in one pass, as the row-by-row moves would", () => {
+  const count = 300;
+  const keys = keysBetween(null, null, count);
+  const start = () =>
+    modelBacking(
+      normalizeSheet({ cols: [{ id: "c0", pos: "V" }], rows: keys.map((pos, r) => ({ id: `r${r}`, pos, cells: [{ text: `row ${r}` }] })) }, { derive }).sheet,
+      { sheetId: S },
+    );
+  const action = { v: 1, t: "changeRows", sheet: S, rows: keys.map((_, r) => ({ id: `r${r}`, pos: keys[(r * 7) % count] })) };
+
+  const fast = start();
+  const slow = start();
+  delete slow.reorderRows;
+  let moved = 0;
+  const moveRow = fast.moveRow;
+  fast.moveRow = (...args) => {
+    moved += 1;
+    return moveRow(...args);
+  };
+
+  const one = apply(fast, action);
+  const each = apply(slow, action);
+  expect(one.out).toBe("applied");
+  expect(moved).toBe(0);
+  expect(bytesOf(fast)).toBe(bytesOf(slow));
+  expect(one.inverse).toEqual(each.inverse);
+  expect(one.changes).toEqual(each.changes);
+
+  expect(apply(fast, one.inverse).out).toBe("applied");
+  expect(bytesOf(fast)).toBe(bytesOf(start()));
 });

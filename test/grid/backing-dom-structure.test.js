@@ -928,3 +928,17 @@ test("setRules writes the rules block a reader reads back", () => {
   page.backing.setRules([]);
   expect(Array.from(page.table.children).some((part) => part.localName === "template")).toBe(false);
 });
+
+// Bug: a sort of a long sheet moved its rows one at a time, each move putting the later groups
+// right again, so 10,000 rows took half a minute.
+test("reorderRows puts 1,000 rows in a new order in one pass, and each row moves once at most", () => {
+  const twin = pair(longSheet(1000, 2));
+  twin.page.records();
+  const ids = twin.model.rows().map((row) => row.id);
+  const next = [...ids.slice(0, 2), ...ids.slice(2).reverse()];
+  both(twin, "reorderRows", next);
+  expect(twin.model.rows().map((row) => row.id)).toEqual(next);
+  expect(parts(twin.table)).toEqual(["colgroup 3", "thead 2", ...Array.from({ length: 19 }, () => "tbody 50"), "tbody 48"]);
+  expect(twin.page.records().moved).toBeLessThanOrEqual(998);
+  expect(twin.dom.rescan()).toBe(false);
+});

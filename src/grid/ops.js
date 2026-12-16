@@ -829,6 +829,21 @@ const landing = (rows, record) => {
   return rows.length;
 };
 
+// The order after records give rows (or columns) new places, each record moving in turn. While the
+// list is in (pos, id) order and no id comes twice, every move keeps it in that order, so the order
+// is one sort of the new places instead of a walk through the list for each record. Null when the
+// list is not like that, and then the records move in turn.
+function movedOrder(list, records) {
+  const order = list.map((one) => ({ id: one.id, pos: one.pos }));
+  const moving = records.filter((record) => record.pos !== undefined);
+  const at = new Map(order.map((one, i) => [one.id, i]));
+  if (at.size !== order.length || new Set(moving.map((record) => record.id)).size !== moving.length) return null;
+  if (!moving.every((record) => at.has(record.id))) return null;
+  if (!order.every((one, i) => i === 0 || compareRows(order[i - 1], one) < 0)) return null;
+  for (const record of moving) order[at.get(record.id)].pos = record.pos;
+  return order.sort(compareRows).map((one) => one.id);
+}
+
 const greatest = (rows) => rows.reduce((top, row) => (top === null || compareRows(top, row) < 0 ? row : top), null);
 
 // Where each record of an action lands in a list that takes it before the next one is asked for.
@@ -918,6 +933,8 @@ function growMergeCols(backing, action, box, at, cells) {
 }
 
 export function orderedRows(backing, records) {
+  const sorted = movedOrder(backing.rows(), records);
+  if (sorted !== null) return sorted;
   const order = backing.rows().map((row) => ({ id: row.id, pos: row.pos }));
   for (const record of records) {
     if (record.pos === undefined) continue;
@@ -930,6 +947,8 @@ export function orderedRows(backing, records) {
 }
 
 export function orderedCols(backing, records) {
+  const sorted = movedOrder(backing.cols(), records);
+  if (sorted !== null) return sorted;
   const order = backing.cols().map((col) => ({ id: col.id, pos: col.pos }));
   for (const record of records) {
     if (record.pos === undefined) continue;
@@ -1035,6 +1054,8 @@ function orderAfter(records, action, axis) {
     const lands = lander(() => order);
     for (const record of list) order.splice(lands(record), 0, { id: record.id, pos: record.pos });
   } else {
+    const sorted = movedOrder(records, list);
+    if (sorted !== null) return sorted;
     for (const record of list) {
       if (record.pos === undefined) continue;
       const at = order.findIndex((one) => one.id === record.id);
@@ -1215,19 +1236,28 @@ function writeDelete(backing, action, { derive, formulas }) {
 function writeChange(backing, action, { formulas }) {
   const rows = [];
   const records = [];
-  if (action.rows.some((record) => record.pos !== undefined)) {
-    const cut = boxesApart(backing, orderedRows(backing, action.rows), "rows");
+  const moves = action.rows.some((record) => record.pos !== undefined);
+  const order = moves ? orderedRows(backing, action.rows) : null;
+  if (moves) {
+    const cut = boxesApart(backing, order, "rows");
     if (cut !== null) return cutRefusal(cut);
   }
   if (guarded(backing, action, formulas) && movesRows(backing, action)) return engineRefusal();
+  // Rows given new places (a sort gives every row one) go to them in one pass, where the backing
+  // can take a whole order and finds each row by its id: moved one at a time, each move walked the
+  // whole list, and a sort of 10,000 rows took half a minute. The order is the one the moves make.
+  const inOnePass = moves && typeof backing.reorderRows === "function" && new Set(action.rows.map((record) => record.id)).size === action.rows.length && findsRows(backing);
+  const frozenBefore = inOnePass ? backing.frozen().rows : 0;
   for (const record of action.rows) {
     const from = backing.rowIndex(record.id);
     const row = backing.rows()[from];
     const before = { id: record.id };
     let to = from;
     if (record.pos !== undefined) {
-      const others = backing.rows().filter((one, i) => i !== from);
-      to = landing(others, record);
+      if (!inOnePass) {
+        const others = backing.rows().filter((one, i) => i !== from);
+        to = landing(others, record);
+      }
       before.pos = row.pos;
       rows.push({ sheet: action.sheet, row: record.id, kind: "move" });
     }
@@ -1237,14 +1267,18 @@ function writeChange(backing, action, { formulas }) {
       before.style = row.style === undefined ? "" : row.style;
       rows.push({ sheet: action.sheet, row: record.id, kind: record.height !== undefined ? "height" : "style" });
     }
-    const frozen = backing.frozen().rows;
+    const frozen = inOnePass ? frozenBefore : backing.frozen().rows;
     if (record.pos !== undefined) backing.putRow(from, { pos: record.pos });
     if (record.height !== undefined || record.style !== undefined) backing.putRow(from, { style: style === "" ? undefined : style });
-    if (record.pos !== undefined) {
+    if (record.pos !== undefined && !inOnePass) {
       backing.moveRow(from, to);
       backing.setFrozen({ rows: frozen });
     }
     records.push(before);
+  }
+  if (inOnePass) {
+    backing.reorderRows(order);
+    backing.setFrozen({ rows: frozenBefore });
   }
   return {
     out: "applied",

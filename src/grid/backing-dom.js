@@ -474,6 +474,17 @@ export function domBacking(table, { write = (fn) => fn(), sheetId = null } = {})
     settle();
   }
 
+  // Puts the rows in the order of `ids`, which names every row once, in one pass: the mirror takes
+  // the order, and the parts are put right once, beside the edit as a row primitive's are, with each
+  // row moved once at most.
+  function reorderRows(ids) {
+    tidy();
+    const byId = new Map(mirror.rows().map((row, r) => [row.id, trs[r]]));
+    mirror.reorderRows(ids);
+    trs = ids.map((id) => byId.get(id));
+    reshape();
+  }
+
   function setFrozen({ rows, cols } = {}) {
     mirror.setFrozen({ rows, cols });
     if (rows !== undefined) {
@@ -674,6 +685,7 @@ export function domBacking(table, { write = (fn) => fn(), sheetId = null } = {})
     removeRow,
     putRow,
     moveRow,
+    reorderRows,
     insertCol,
     removeCol,
     putCol,
