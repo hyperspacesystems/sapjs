@@ -221,7 +221,7 @@ test("installing grid-functions computes a sheet's waiting formulas and tells th
   const heard = [];
   Sap.grid(tables[0]).on("change", (event) => heard.push(event.source));
   Sap.use(gridFunctions);
-  expect([textAt(root, "s1", 0, 0), heard]).toEqual(["7.07106781186548", ["derived"]]);
+  expect([textAt(root, "s1", 0, 0), heard]).toEqual(["7.071067812", ["derived"]]);
 });
 
 // Bug this guards: a rebuild of the page's sheets (another tab renamed a tab) left the old engine
@@ -280,4 +280,40 @@ test("grid-functions reaches the grid through the kit, before window.Sap exists"
   } finally {
     globalThis.Sap = saved;
   }
+});
+
+test("a typed formula brings the format of what it computes", () => {
+  const root = document.createElement("main");
+  root.innerHTML = `<section item data-id="s1" data-pos="A"><h2 bind="name">Sheet</h2>${tableHtml(sheetOf("s1", 5, 8, {}))}</section>`;
+  document.body.replaceChildren(root);
+  const sheets = createSheets(root, { write: (fn) => fn() });
+  const grid = sheets.grid(tableIn(root, "s1"));
+
+  grid.set("B1", "1/5/2026");
+  grid.set("C1", "=B1+14");
+  expect([grid.cell("C1").fmt, grid.cell("C1").text]).toEqual(["m/d/yyyy", "1/19/2026"]);
+
+  grid.set("D1", "=C1-B1");
+  expect([grid.cell("D1").fmt, grid.cell("D1").text]).toEqual([null, "14"]);
+
+  grid.set("A2", "=TODAY()");
+  expect(grid.cell("A2").fmt).toBe("m/d/yyyy");
+  expect(grid.cell("A2").text).toMatch(/^\d{1,2}\/\d{1,2}\/\d{4}$/);
+
+  grid.set("A3", "=NOW()");
+  expect(grid.cell("A3").fmt).toBe("m/d/yyyy h:mm:ss");
+
+  grid.set("E1", "$5.00");
+  grid.set("F1", "=E1*3");
+  expect([grid.cell("F1").fmt, grid.cell("F1").text]).toEqual([grid.cell("E1").fmt, "$15.00"]);
+
+  grid.set("G1", "=SUM(E1:E1)");
+  expect(grid.cell("G1").fmt).toBe(grid.cell("E1").fmt);
+
+  grid.format("A5", { fmt: "0.00" });
+  grid.set("A5", "=TODAY()");
+  expect(grid.cell("A5").fmt).toBe("0.00");
+
+  grid.set("H1", "=1+2");
+  expect([grid.cell("H1").fmt, grid.cell("H1").text]).toEqual([null, "3"]);
 });

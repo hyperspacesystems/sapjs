@@ -53,6 +53,7 @@ import { localEdit, neutralInput } from "./locale-text.js";
 import { localeOf } from "./locales.js";
 import { normalizeSheet } from "./normalize.js";
 import { createEngine } from "./formula/engine.js";
+import { inferFmt } from "./formula/infer-fmt.js";
 import { apply as applyAction, GridRefused } from "./ops.js";
 import { applyWorkbook } from "./workbook.js";
 import { domWorkbook } from "./workbook-dom.js";
@@ -701,6 +702,12 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     let parsed = parseInput(text, { fmt: data && fmtKind(effective) !== "text" ? null : effective, today: today() });
     // A rewrite the neutral form does not read as a number or date stores what was typed, as text.
     if (local !== item && text === local && typeof parsed.content === "string") parsed = { content: String(item) };
+    // A formula typed into a cell with no format brings the format of what it computes.
+    if (formulas && fmtKind(effective) === "auto" && parsed.content !== null && typeof parsed.content === "object" && typeof parsed.content.f === "string") {
+      const fmtHere = (sheet, row, col) => (sheet !== null || row >= rows.length || col >= cols.length ? null : effectiveFmt(backing.cell(row, col), cols[col]));
+      const inferred = inferFmt(parsed.content.f, fmtHere);
+      if (inferred !== null) parsed = { ...parsed, fmt: inferred };
+    }
     const fmt = formats ? adoptFmt(effective, column?.fmt ?? null, parsed.fmt) : undefined;
     return fmt === undefined ? parsed.content : { content: parsed.content, fmt };
   }
