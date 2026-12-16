@@ -110,10 +110,19 @@ function coded(value, builtin, locale) {
 
 // The shown text of value under fmt, or null when no built-in code or registered formatter knows
 // fmt. value: a finite number, text, true, false or null. Text and booleans show as shown(value);
-// null shows "". '@' shows every value as shown(value). An empty fmt is "auto" and shows the value
-// as it is.
+// null shows "". '@' shows every value as shown(value). An empty fmt is "auto": text and whole
+// numbers show as they are, a fraction to 10 significant digits.
+
+// Automatic shows a fraction to 10 significant digits, as Sheets does, so 2900-2835.4 shows 64.6
+// and not the float's 64.5999999999999. A whole number, and a number too large for 10 digits to
+// hold its whole part, shows as it is.
+function autoShown(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || Number.isInteger(value) || Math.abs(value) >= 1e10) return shown(value);
+  return shown(Number(value.toPrecision(10)));
+}
+
 export function formatValue(value, fmt, locale = US) {
-  if (fmt === null || fmt === undefined || fmt === "") return shown(value);
+  if (fmt === null || fmt === undefined || fmt === "") return autoShown(value);
   if (fmt === "@") return shown(value);
   const match = family(fmt);
   if (match) {

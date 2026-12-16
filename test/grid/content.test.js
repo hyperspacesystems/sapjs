@@ -118,6 +118,14 @@ test("pinned cells", () => {
   expect(derive({ f: "=B1" }, "#,##0", null)).toEqual({ f: "=B1", text: "" });
 });
 
+test("a fraction in an Automatic cell keeps its value", () => {
+  const saved = derive(2900 - 2835.4, null);
+  expect(saved.text).toBe("64.6");
+  expect(saved.n).toBe(true);
+  expect(saved.v).toBe(shown(2900 - 2835.4));
+  expect(contentOf(saved)).toBe(typed(shown(2900 - 2835.4)));
+});
+
 test("contentOf reads cells back", () => {
   expect(contentOf(null)).toBeNull();
   expect(contentOf({ text: "", hidden: true })).toBeNull();

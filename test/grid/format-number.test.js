@@ -1,4 +1,5 @@
 import { formatValue, fmtKind, isBuiltin, addFormatter } from "../../src/grid/format.js";
+import { shown } from "../../src/grid/codec/value.js";
 import { oracleFormat } from "./support/decimal-oracle.js";
 import { rng } from "../grid-codec/support/rng.js";
 
@@ -192,6 +193,17 @@ describe("format", () => {
     remove();
     expect(formatValue(1, "x")).toBe(null);
     expect(fmtKind("x")).toBe("unknown");
+  });
+
+  test("automatic shows a fraction to 10 significant digits", () => {
+    expect(formatValue(2900 - 2835.4, null)).toBe("64.6");
+    expect(formatValue(1 / 3, null)).toBe("0.3333333333");
+    expect(formatValue(Math.sqrt(2), "")).toBe("1.414213562");
+    expect(formatValue(-51.5500000000002, null)).toBe("-51.55");
+    expect(formatValue(42, null)).toBe("42");
+    expect(formatValue(0.1 + 0.2, null)).toBe("0.3");
+    expect(formatValue(12345678901.5, null)).toBe(shown(12345678901.5));
+    expect(formatValue("abc", null)).toBe("abc");
   });
 
   test("agrees with the BigInt oracle", () => {
