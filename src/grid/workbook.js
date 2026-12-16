@@ -836,9 +836,17 @@ function applyMove(run, action, restore) {
     const ids = bound === null ? [] : idsOf(bound);
     return ids.length > 0 && ids.every(covered(sid, rows, cols));
   };
-  const going = sb.rules().filter(inside(src.id, action.rows, action.cols));
+  // Between tabs, a formula rule that reads cells outside its block stays on its tab, whether on the
+  // block or on the place: a rule formula reads only its own tab, so carried away it would match
+  // nothing. Holding both ends keeps the undo, a move back, from dropping the rule left behind.
+  const anchored = (sid, rows, cols) => (rule) => {
+    if (src.id === dst.id || rule.f === undefined) return false;
+    const bound = bind(rule.f, sid, before);
+    return bound === null || !idsOf(bound).every(covered(sid, rows, cols));
+  };
+  const going = sb.rules().filter((rule) => inside(src.id, action.rows, action.cols)(rule) && !anchored(src.id, action.rows, action.cols)(rule));
   const goingIds = new Set(going.map((rule) => rule.id));
-  const ending = db.rules().filter((rule) => !(src.id === dst.id && goingIds.has(rule.id)) && inside(dst.id, to.rows, to.cols)(rule));
+  const ending = db.rules().filter((rule) => !(src.id === dst.id && goingIds.has(rule.id)) && inside(dst.id, to.rows, to.cols)(rule) && !anchored(dst.id, to.rows, to.cols)(rule));
   const endingIds = new Set(ending.map((rule) => rule.id));
   if (src.id !== dst.id && db.rules().some((rule) => goingIds.has(rule.id) && !endingIds.has(rule.id))) return refusal("exists", "a rule the move carries has the id of a rule on the tab it goes to");
   const carried = going.map((rule) => ({

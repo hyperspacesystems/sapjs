@@ -50,3 +50,30 @@ test("a region set from outside reaches the engine at its next update", () => {
   engine.update({ sheets: [], structure: false, cells: [], rows: [], cols: [], table: [], formulas: [] }, { fromStep: false });
   expect(results(engine)[0]).toBe("1.234,50");
 });
+
+// Guards: the cells an array fills are drawn in the file's region, at open and after a region
+// change. Bug: filled cells kept United States marks ("0.25") beside the array's own "1234,5", and
+// the room server saved that text.
+test("an array's filled cells show the file's region, also after a region change", () => {
+  const book = (settings) => modelWorkbook([{ id: "s1", name: "Data", pos: "A", sheet: {
+    cols: [{ id: "c1", pos: "A" }, { id: "c2", pos: "B" }],
+    rows: [
+      { id: "r1", pos: "A", cells: [{ text: "1234.5", n: true }, { text: "", f: "=A1:A3" }] },
+      { id: "r2", pos: "B", cells: [{ text: "0.25", n: true }] },
+      { id: "r3", pos: "C", cells: [{ text: "2.5", n: true }] },
+    ],
+  } }], settings);
+  const filled = (wb) => [0, 1, 2].map((r) => wb.sheets()[0].backing.cell(r, 1)?.text);
+  const de = book({ locale: "de" });
+  createEngine(de).load();
+  expect(filled(de)).toEqual(["1234,5", "0,25", "2,5"]);
+  const us = book();
+  const engine = createEngine(us);
+  engine.load();
+  expect(filled(us)).toEqual(["1234.5", "0.25", "2.5"]);
+  const out = applyWorkbook(us, { v: 1, t: "settings", set: { locale: "de" } }, { engine });
+  expect(out.out).toBe("applied");
+  expect(filled(us)).toEqual(["1234,5", "0,25", "2,5"]);
+  applyWorkbook(us, out.inverse, { engine });
+  expect(filled(us)).toEqual(["1234.5", "0.25", "2.5"]);
+});

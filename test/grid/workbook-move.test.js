@@ -131,3 +131,23 @@ test("a move is refused when its place has another shape, when it takes merged c
   const merged = modelWorkbook([{ id: "s1", name: "Budget", pos: "V", sheet: table([["r1", "G", '<td colspan="2">wide</td><td hidden></td><td>z</td>'], ["r2", "V", "<td>a</td>"]]) }]);
   expect(applyWorkbook(merged, move(["r1"], ["a"], { sheet: "s1", rows: ["r2"], cols: ["c"] }), {})).toMatchObject({ out: "refused", code: "merge_cut" });
 });
+
+// Guards: a formula rule goes to another tab only when every cell it reads goes with it, since a
+// rule formula reads only its own tab. Bug: the cut carried "=$B1>$C$1" to Notes as
+// "=$B1>Budget!$C$1", which then matched nothing on either tab.
+test("a cut to another tab leaves behind a formula rule that reads cells outside the block", () => {
+  const wb = book();
+  const style = "background-color:#fde2e1";
+  wb.sheets()[0].backing.setRules([
+    { id: "out", pos: "G", kind: "when", range: "A1:B2", test: "formula", f: "=$B1>$C$1", style },
+    { id: "in", pos: "V", kind: "when", range: "A1:B2", test: "formula", f: "=$A1>$B1", style },
+  ]);
+  const out = applyWorkbook(wb, move(["r1", "r2"], ["a", "b"], { sheet: "s2", rows: ["x1", "x2"], cols: ["a", "b"] }));
+  expect(out.out).toBe("applied");
+  const ids = (id) => wb.sheets().find((tab) => tab.id === id).backing.rules().map((rule) => [rule.id, rule.f]);
+  expect(ids("s1")).toEqual([["out", "=$B1>$C$1"]]);
+  expect(ids("s2")).toEqual([["in", "=$A1>$B1"]]);
+  expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
+  expect(ids("s1").map(([id]) => id).sort()).toEqual(["in", "out"]);
+  expect(ids("s2")).toEqual([]);
+});

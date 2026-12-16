@@ -27,6 +27,7 @@ import { drawingsIn, sheetCodec } from "../grid/room-codec.js";
 import { boundAction } from "../grid/workbook.js";
 import { VOCABULARY } from "../grid/vocabulary.js";
 import { regionFor } from "../grid/settings.js";
+import { localeOf, shownOf } from "../grid/locales.js";
 import { MANIFEST } from "../plugin-manifest.js";
 
 const TABLE = "table[grid]";
@@ -65,6 +66,9 @@ export default {
       // The launch region a browser language names, or null: the region a new file takes from the
       // person who makes it (`regionFor(navigator.language)`).
       regionFor,
+      // What a region shows numbers with (its group and decimal marks and where a money mark sits), as
+      // `formatValue` takes it third: a region tag ("de") or the object `grid.region()` gives.
+      shownOf: (region) => shownOf(localeOf(region)),
       // The formula tokenizer, which a host's editor reads for reference outlines and picking.
       tokenize,
       csv: { detectDelimiter, parseDelimited, writeDelimited, protectField },

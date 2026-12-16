@@ -523,7 +523,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   // column's, marked `spill`, with its own format and style kept.
   function filledParts(cell, column, homeCell, value) {
     const fmt = cell?.fmt ?? homeCell?.fmt ?? column?.fmt ?? null;
-    const parts = derive(isError(value) ? value.error : value, fmt) ?? { text: "" };
+    const parts = draw(isError(value) ? value.error : value, fmt) ?? { text: "" };
     const next = { ...parts, spill: true };
     for (const key of ["fmt", "style"]) if (cell?.[key] !== undefined) next[key] = cell[key];
     return next;
@@ -1034,7 +1034,12 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
         }
       }
     }
-    if (regionMoved()) for (const entry of formulas.values()) if (entry.calls.some((name) => REGIONAL.includes(name))) seeds.push(entry.key);
+    // A region change redraws the REGIONAL formulas and every array, whose filled cells content.js
+    // leaves to the engine.
+    if (regionMoved()) {
+      for (const entry of formulas.values()) if (entry.calls.some((name) => REGIONAL.includes(name))) seeds.push(entry.key);
+      for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
+    }
     if (reframed) for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
     if (reframed) for (const entry of dynamics) seeds.push(entry.key);
     for (const { sheet, row, col } of changed.cells) {
