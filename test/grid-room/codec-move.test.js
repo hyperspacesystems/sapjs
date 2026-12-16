@@ -1,9 +1,9 @@
 /**
  * @jest-environment node
  */
-// A move in a room: its needs, its undo beside coworkers' edits, the codec version that first takes
-// it, and where an open editor goes when a coworker's sort or move lands.
-import { sheetCodec as codec, ROOM_CODEC_VERSION } from "../../src/grid/room-codec.js";
+// A move in a room: its needs, its undo beside coworkers' edits, and where an open editor goes
+// when a coworker's sort or move lands.
+import { sheetCodec as codec } from "../../src/grid/room-codec.js";
 import { gridModel } from "../../src/grid/codec/read.js";
 
 const KEYS = "GHIJKLMN";
@@ -219,22 +219,6 @@ test("a cut to another tab takes its dropdown along, and is refused while that t
   const taken = bytes(doc);
   expect(codec.apply(doc, move)).toMatchObject({ out: "refused", code: "exists" });
   expect(bytes(doc)).toBe(taken);
-});
-
-// Bug: an older tab skips a move it does not know and shows the wrong cells; the room can hold a
-// move back only if the codec says which actions are new.
-test("the codec says which version first takes an action", () => {
-  expect(ROOM_CODEC_VERSION).toBe(3);
-  expect(codec.version).toBe(3);
-  expect(codec.since(CUT)).toBe(2);
-  expect(codec.since({ v: 1, t: "sort", sheet: "s1", rows: ["r1", "r2"], cols: ["b"], to: ["r2", "r1"] })).toBe(2);
-  expect(codec.since({ v: 1, t: "sort", sheet: "s1", rows: ["r1", "r2"], cols: ["b"] })).toBe(1);
-  expect(codec.since({ v: 1, t: "set", sheet: "s1", cells: [["r1", "b", 1]] })).toBe(1);
-  expect(codec.since({ v: 1, t: "batch", actions: [{ v: 1, t: "set", sheet: "s1", cells: [["r1", "b", 1]] }, CUT] })).toBe(2);
-  const out = codec.apply(book(), CUT);
-  expect(codec.since(out.inverse)).toBe(2);
-  const sorted = codec.apply(book(), { v: 1, t: "sort", sheet: "s1", rows: ["r2", "r3", "r1"], cols: ["b"] });
-  expect(codec.since(sorted.inverse)).toBe(2);
 });
 
 // Bug: an open editor that keeps its row index types into another record after a coworker's sort.

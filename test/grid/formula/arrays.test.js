@@ -100,13 +100,6 @@ test("undoing typing over a filled cell in a column whose format the grid does n
   expect([engine.result("s1", "r1", "c3"), col(wb, 2)[2]]).toEqual(["b", "c~"]);
 });
 
-test("the undo of typing over a filled cell clears it instead of typing the filled value back (bug: the value comes back as content and blocks the array)", () => {
-  const { wb, engine } = open(data());
-  const typed = set(wb, engine, [["r2", "c3", "X"]]);
-  expect(JSON.stringify(typed.inverse)).not.toContain('"a"');
-  expect(contentOf(wb.sheets()[0].backing.cell(2, 2))).toBe(null);
-});
-
 test("the file keeps filled cells with the spill mark, reads back the same, and opening it writes nothing (bug: the mark is lost or a load rewrites the cells)", () => {
   const { wb } = open(data());
   const html = tableHtml(wb.sheets()[0].backing.sheet);

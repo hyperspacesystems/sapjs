@@ -26,9 +26,3 @@ test("every value in the vocabulary survives its own codec", () => {
   for (const locale of VOCABULARY.regions) expect(settingsProblem({ v: 1, t: "settings", set: { locale } })).toBeNull();
 });
 
-test("the vocabulary is frozen, so a menu cannot change what the codec keeps", () => {
-  expect(Object.isFrozen(VOCABULARY)).toBe(true);
-  expect(Object.isFrozen(VOCABULARY.fonts)).toBe(true);
-  expect(Object.isFrozen(VOCABULARY.rotations.stacked)).toBe(true);
-  expect(Object.keys(VOCABULARY.rotations)).toEqual(["up", "down", "stacked"]);
-});

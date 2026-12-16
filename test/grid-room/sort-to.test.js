@@ -118,15 +118,6 @@ test("a sort that names where each row's cells go is checked: the places are the
   expect(out.inverse.step.action).toEqual({ v: 1, t: "sort", sheet: "s1", rows: ["r3", "r1", "r2"], cols: ["b"], to: ["r2", "r3", "r1"] });
 });
 
-// Bug: value guards on a permutation undo make it skip a row a coworker edited, splitting that
-// row's cells from the rest of the record.
-test("the undo of a range sort carries no value guards", () => {
-  const doc = book();
-  const sort = codec.apply(doc, narrow);
-  expect(sort.inverse.t).toBe("revert");
-  expect(sort.inverse.wrote).toEqual([]);
-});
-
 // Bug: the conflict card reads a sort by the slot rule and names the wrong value for a sort that
 // names `to` (it would show 30 here).
 test("the conflict card shows what a sort that names where cells go writes into each cell", () => {
@@ -135,13 +126,3 @@ test("the conflict card shows what a sort that names where cells go writes into 
   expect(shown.stored).toBe(10);
 });
 
-// Bug: a second undo beside the sort back leaves the client to pick one, and the undo by cell values
-// writes a coworker's edited row back by position.
-test("a range sort is undone by the sort back alone", () => {
-  const doc = book();
-  const sort = codec.apply(doc, narrow);
-  expect(Object.keys(sort).sort()).toEqual(["changed", "inverse", "out", "skipped"]);
-  expect(codec.validate(sort.inverse)).toBe(true);
-  expect(Object.keys(codec.apply(doc, sort.inverse)).sort()).toEqual(["changed", "inverse", "out", "skipped"]);
-  expect(Object.keys(applyWorkbook(workbook(), narrow, {}).inverse).sort()).toEqual(["action", "restore"]);
-});

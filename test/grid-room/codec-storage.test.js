@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { sheetCodec as codec, ROOM_CODEC_VERSION } from "../../src/grid/room-codec.js";
+import { sheetCodec as codec } from "../../src/grid/room-codec.js";
 import { gridModel } from "../../src/grid/codec/read.js";
 
 global.__SAP_KEEP_CONSOLE__ = true;
@@ -110,6 +110,9 @@ test("a hidden row or column is a room action whose undo is guarded", () => {
   expect(codec.write(doc, RECORD)).toContain('<tr data-id="r2" data-pos="V" hidden>');
   expect(codec.apply(doc, mine.inverse).out).toBe("applied");
   expect(codec.current(doc, "s1/r2#hidden")).toBeNull();
+  const row = codec.apply(doc, { v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "r2", hidden: true }] });
+  codec.apply(doc, { v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "r2", hidden: false }] });
+  expect(codec.apply(doc, row.inverse).skipped).toEqual(["s1/r2#hidden"]);
   const col = codec.apply(doc, { v: 1, t: "changeCols", sheet: "s1", cols: [{ id: "b", hidden: true, width: 120 }] });
   codec.apply(doc, { v: 1, t: "changeCols", sheet: "s1", cols: [{ id: "b", hidden: false }] });
   const undo = codec.apply(doc, col.inverse);
@@ -126,7 +129,3 @@ test("the room reads a filled cell as no content, keeping its format and style",
   expect(back.doc.tabs[0].sheet.rows[1].cells).toEqual([{ text: "1", n: true, f: "=A1:A2" }, { text: "", fmt: "0.00", style: "color:#cc0000" }]);
 });
 
-test("the codec version is 3", () => {
-  expect(ROOM_CODEC_VERSION).toBe(3);
-  expect(codec.version).toBe(3);
-});

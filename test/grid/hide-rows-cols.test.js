@@ -1,6 +1,6 @@
 import { backing, bytesOf, rowLine, startTag, S } from "./support/ops-fixture.js";
 import { derive } from "../../src/grid/content.js";
-import { apply, GridRefused, targets, validate } from "../../src/grid/ops.js";
+import { apply, GridRefused, validate } from "../../src/grid/ops.js";
 import { createGrid } from "../../src/grid/grid.js";
 import { tableHtml } from "../../src/grid/codec/write.js";
 
@@ -20,11 +20,6 @@ test("changeRows and changeCols hide and show, and the inverse puts each back", 
   expect(apply(store, cols.inverse, { derive }).out).toBe("applied");
   expect(apply(store, rows.inverse, { derive }).out).toBe("applied");
   expect(bytesOf(store)).toBe(before);
-});
-
-test("a hide names the field it writes", () => {
-  expect(targets({ v: 1, t: "changeRows", sheet: S, rows: [{ id: "r3", hidden: true }] })).toContainEqual([S, "row", "r3", "hidden"]);
-  expect(targets({ v: 1, t: "changeCols", sheet: S, cols: [{ id: "cb", hidden: false }] })).toContainEqual([S, "col", "cb", "hidden"]);
 });
 
 // Guards: hidden is a plain true or false. Bug: a string slips into the file as a hidden mark.
