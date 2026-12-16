@@ -487,6 +487,18 @@ Sap.use({
 
 sapjs ships one plugin of its own, the grid: a `<table grid>` loads `sap-plugins/grid.js` beside the engine, and its paint rule is built into `src/ownership.js`.
 
+### The grid plugin (`Sap.grid`)
+
+The grid is the spreadsheet engine behind ClayJS's `sheet` plugin. It keeps the engine out of a `<table grid>` and gives each table a `Grid` with A1 formulas (86 functions built in, 26 more in `sap-grid-functions`), number and date formats, merges, rules and charts. The saved HTML follows a strict grammar (`src/grid/codec/GRAMMAR.md`), so the same file reads the same everywhere.
+
+- **`Sap.grid(table)`** returns the table's `Grid`, the same object for the same table.
+- **`Sap.grid.sheets(root, options)`** mounts every `:scope > section[item] > table[grid]` under `root` as one workbook with one formula engine, so formulas can read across tabs (`'Nov budget'!C2`). It returns `{ workbook, engine, grid(table), dispose() }`. `options` takes `locale` (`"en-US"` by default, or `"de"`, `"fr"`, `"es"`, `"pt-BR"`, `"it"`, `"nl"`), `quiet(fn)`, `now` and `random`.
+- **`Sap.grid.extend({ functions, formatters })`** adds formula functions and number formatters, recalculates open sheets, and returns a function that removes them.
+- **`Sap.grid.roomCodec`** and **`Sap.grid.bound(workbook, action)`** connect a workbook to an ordered live room (`clay.liveRoom` in ClayJS).
+- **Helpers:** `parseInput`, `editText`, `formatValue`, `fmtKind`, `adjustDecimals`, `tokenize`, `areaOf`, `csv` (`detectDelimiter`, `parseDelimited`, `writeDelimited`, `protectField`), `newId`, `createSheetWriter()`, `drawingProblem` and `drawingsIn`.
+
+A sheet whose markup breaks the grammar (such as two rows with the same `data-id`) refuses every write and reports `W60` until `Sap.grid(table).repair()` puts it right. The full guide is the ClayJS [`sheet` plugin page](https://clayjs.com/docs/plugins/sheet/).
+
 ---
 
 ## Hyperclay integration
