@@ -31,6 +31,18 @@ test("the sheet codec passes the codec laws, and every kind of action, a skipped
   expect(dropped).toBeLessThan(applied / 50);
 });
 
+// Guards: changeSheet, settings and a hide keep every codec law (C1 to C17): their needs, targets,
+// guarded undo and bytes agree. Bug: an undo of a region change that a coworker changed since writes
+// the old region back, or a hidden tab's bytes do not survive a write and a read.
+test("the codec laws hold with tab looks, the region and hidden rows and columns in the samples", () => {
+  tally.clear();
+  const failures = checkCodec(sheetCodec, (random) => sample(random, { looks: true }), { runs: 400, seed: 1, cap: 5 });
+  expect(failures).toEqual([]);
+  const seen = (prefix) => [...tally.keys()].some((key) => key.startsWith(prefix));
+  for (const kind of ["changeSheet", "settings", "changeRows", "changeCols"]) expect([kind, seen(`${kind}:applied`)]).toEqual([kind, true]);
+  expect(seen("changeSheet:refused")).toBe(true);
+});
+
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" role="img" width="320" height="180" viewBox="0 0 320 180"><title>Sales</title><rect x="50" y="40" width="20" height="100"></rect><text x="60" y="160">a &lt; b &amp; {{c}}</text></svg>';
 
 test("the laws hold on samples whose first tab has two charts, one past the sheet's edge, and a writer that draws every chart", () => {
@@ -48,6 +60,19 @@ test("the laws hold on samples whose first tab has two charts, one past the shee
   expect(bytes).toContain(`<figure chart="k6" sap-ignore="">${SVG}</figure>`);
   expect(drawingsIn(bytes)("s1", "k8")).toBe(SVG);
   expect(checkCodec(drawn, withCharts, { runs: 400, seed: 1, cap: 5 })).toEqual([]);
+});
+
+// Guards: undoing a cut that carried a rule to another tab keeps a coworker's later delete or edit
+// of that rule. Bug: the undo's guard left the moved rule out, and a rule with one of its two
+// entries gone still came back, so C10 failed at seed 908 and a coworker's dropdown edit was lost.
+test("the laws hold on samples with charts, tab looks and the region", () => {
+  const withCharts = (random) => {
+    const one = sample(random, { looks: true });
+    one.doc.tabs[0].sheet.rules = [{ id: "k6", pos: "V", kind: "chart", range: "C2:D5", source: "A1:B6", type: "line" }];
+    return one;
+  };
+  expect(checkCodec(sheetCodec, withCharts, { runs: 400, seed: 1, cap: 5 })).toEqual([]);
+  expect(checkCodec(sheetCodec, withCharts, { runs: 1, seed: 908, cap: 5 })).toEqual([]);
 });
 
 const BATCH_RESIDUAL = new Set(["missing_row", "missing_col"]);

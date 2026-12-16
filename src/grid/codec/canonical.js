@@ -51,6 +51,7 @@ function cellModel(adapter, td) {
   }
   const style = adapter.attr(td, "style");
   set("style", style === null ? undefined : cleanText(style));
+  set("spill", has(adapter, td, "spill") && cell.f === undefined && cell.colspan === undefined && cell.rowspan === undefined && !cell.hidden);
   return bare && cell.text === "" ? null : cell;
 }
 

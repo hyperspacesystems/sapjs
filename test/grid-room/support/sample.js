@@ -90,10 +90,10 @@ function moveOf(random, doc) {
 }
 
 let made = 0;
-function tabActionOf(random, doc) {
+function tabActionOf(random, doc, looks) {
   const tab = pick(random, doc.tabs);
   const last = doc.tabs.at(-1).pos;
-  switch (Math.floor(random() * 5)) {
+  switch (Math.floor(random() * (looks ? 8 : 5))) {
     case 0: {
       made += 1;
       const name = random() < 0.2 ? "notes" : `Tab ${made}`;
@@ -103,15 +103,25 @@ function tabActionOf(random, doc) {
       return { v: 1, t: "deleteSheet", sheet: tab.id };
     case 2:
       return { v: 1, t: "renameSheet", sheet: tab.id, name: random() < 0.3 ? pick(random, ["Budget", "NOTES"]) : `Named ${Math.floor(random() * 9)}` };
+    case 5:
+      return random() < 0.5 ? { v: 1, t: "changeSheet", sheet: tab.id, color: pick(random, ["#4a90e2", "#e94e77", null]) } : { v: 1, t: "changeSheet", sheet: tab.id, hidden: random() < 0.6, ...(random() < 0.3 ? { color: "#33aa66" } : {}) };
+    case 6:
+      return { v: 1, t: "settings", set: { locale: pick(random, ["en-GB", "de", "pt-BR", "en-US", null]) } };
+    case 7: {
+      const axis = random() < 0.5 && tab.sheet.rows.length ? "rows" : "cols";
+      const list = tab.sheet[axis];
+      if (list.length === 0) return null;
+      return { v: 1, t: axis === "rows" ? "changeRows" : "changeCols", sheet: tab.id, [axis]: [{ id: pick(random, list).id, hidden: random() < 0.7 }] };
+    }
     default:
       return { v: 1, t: "moveSheet", sheet: tab.id, pos: random() < 0.5 ? keyBetween(null, doc.tabs[0].pos) : keyBetween(last, null) };
   }
 }
 
-function actionOf(random, doc, inverses) {
+function actionOf(random, doc, inverses, looks) {
   const roll = random();
   if (roll < 0.15 && inverses.length) return pick(random, inverses);
-  if (roll < 0.25) return tabActionOf(random, doc);
+  if (roll < 0.25) return tabActionOf(random, doc, looks);
   const tab = pick(random, doc.tabs);
   if (roll < 0.35) return sortOf(random, tab, random() < 0.5);
   if (roll < 0.47 && random() < 0.6) return moveOf(random, doc);
@@ -123,7 +133,7 @@ function actionOf(random, doc, inverses) {
   return retag(genAction(random, modelBacking(structuredClone(tab.sheet), { sheetId: null }), { invalidRate: 0 }), tab.id);
 }
 
-export function sample(random, { length = 8 } = {}) {
+export function sample(random, { length = 8, looks = false } = {}) {
   made = 0;
   const doc = { tabs: [{ id: "s1", name: "Budget", pos: "V", sheet: sheetOf(random, 6, 4, "a", RULES.s1) }, { id: "s2", name: "Notes", pos: "l", sheet: sheetOf(random, 5, 3, "b", RULES.s2) }] };
   const scratch = structuredClone(doc);
@@ -134,7 +144,7 @@ export function sample(random, { length = 8 } = {}) {
   const history = [];
   for (let tries = 0; actions.length < length && tries < length * 20; tries++) {
     const stale = history.length > 0 && random() < 0.34;
-    const action = actionOf(random, stale ? pick(random, history.slice(-3)) : scratch, inverses);
+    const action = actionOf(random, stale ? pick(random, history.slice(-3)) : scratch, inverses, looks);
     if (action === null) continue;
     const placed = codec.needs(action).every((id) => codec.has(scratch, id)) && codec.creates(action).every((id) => !codec.has(scratch, id));
     const out = codec.apply(scratch, action);

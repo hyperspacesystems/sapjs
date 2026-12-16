@@ -32,12 +32,16 @@ export function cellHtml(cell) {
   if (!cell) return EMPTY_CELL;
   if (typeof cell.text !== "string") throw new TypeError("grid codec: cell text must be a string");
   if (cell.hidden && cell.text !== "") throw new TypeError("grid codec: a hidden cell holds no text");
+  if (cell.spill && (cell.f !== undefined || cell.colspan !== undefined || cell.rowspan !== undefined || cell.hidden)) {
+    throw new TypeError("grid codec: a filled cell holds no formula and is not in a merge");
+  }
   let attrs = "";
   if (cell.n) attrs += " n";
   if (cell.t) attrs += " t";
   if (cell.f !== undefined) attrs += attr("f", cell.f);
   if (cell.v !== undefined) attrs += attr("v", cell.v);
   if (cell.fmt !== undefined) attrs += attr("fmt", cell.fmt);
+  if (cell.spill) attrs += " spill";
   if (cell.colspan !== undefined) attrs += ` colspan="${count(cell.colspan, 2, "colspan")}"`;
   if (cell.rowspan !== undefined) attrs += ` rowspan="${count(cell.rowspan, 2, "rowspan")}"`;
   if (cell.hidden) attrs += " hidden";

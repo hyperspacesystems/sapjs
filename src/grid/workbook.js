@@ -21,8 +21,9 @@ import { contentOf, derive as defaultDerive } from "./content.js";
 import { apply, cellExtra, GridRefused, inverseContent } from "./ops.js";
 import { modelBacking } from "./backing-model.js";
 import { bind, cornersUnordered, frameFrom, fromIds, idForm, idsOf, lossy, moveAnchored, originalSlots, parse, print, restoreSlots, shiftRows, slotsOf, topLeftOf } from "./formula/text.js";
-import { MAX_BOX_COL, sameRule } from "./codec/rules.js";
+import { COLOR, MAX_BOX_COL, sameRule } from "./codec/rules.js";
 import { colIndex, colName } from "./a1.js";
+import { cleanSettings, settingsProblem } from "./settings.js";
 
 const STRUCTURAL = new Set(["insertRows", "deleteRows", "changeRows", "insertCols", "deleteCols", "changeCols"]);
 const TAB = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet"]);
@@ -209,13 +210,13 @@ export function applyWorkbook(wb, step, { derive = defaultDerive, engine = null 
   // Each tab's stale mark before the step: the reducer marks a tab stale on a formula write, and a
   // refused step leaves every tab as it was, the mark too.
   const stale = new Map(wb.sheets().map((tab) => [tab.id, tab.backing.sheet.stale === true]));
-  const run = { wb, derive, computed: engine !== null, stale, journal: [], ruleJournal: [], undo: null, changed: { sheets: [], cells: [], rows: [], cols: [], table: [], formulas: [], results: [], structure: false, sorted: [] } };
+  const run = { wb, derive, computed: engine !== null, stale, journal: [], ruleJournal: [], undo: null, changed: { sheets: [], looks: [], settings: [], cells: [], rows: [], cols: [], table: [], formulas: [], results: [], structure: false, sorted: [] } };
   // Rules are judged and moved only when a tab has one or the step puts one back.
   const rulesBefore = ruleRestore.length > 0 || wb.sheets().some((tab) => tab.backing.rules().length > 0) ? rulesOf(wb) : null;
   const ruleFrame = rulesBefore !== null && (TAB.has(action.t) || resizes(action)) ? frameOf(wb) : null;
   let out;
   try {
-    out = action.t === "sort" ? applySort(run, action, restore) : action.t === "move" ? applyMove(run, action, restore) : TAB.has(action.t) ? applyTab(run, action, restore) : applySheet(run, action, restore);
+    out = action.t === "sort" ? applySort(run, action, restore) : action.t === "move" ? applyMove(run, action, restore) : action.t === "changeSheet" ? applyChangeSheet(run, action) : action.t === "settings" ? applySettings(run, action) : TAB.has(action.t) ? applyTab(run, action, restore) : applySheet(run, action, restore);
     if (out.out === "applied" && rulesBefore !== null && action.t !== "rules") settleRules(run, action, ruleRestore, rulesBefore, ruleFrame, out.inverse);
   } catch (err) {
     takeBack(run);
@@ -480,6 +481,7 @@ function applyTab(run, action, restore) {
       run.undo = () => wb.moveSheet(id, inverse.pos);
     } else {
       if (tabs.length === 1) return refusal("last_sheet", "a workbook keeps one tab");
+      if (!tab.hidden && tabs.every((one) => one === tab || one.hidden)) return lastVisible();
       for (const [one, r, c, cell] of formulaCells([tab])) gone.push([one.id, one.backing.rows()[r].id, one.backing.cols()[c].id, cell.f]);
       const removed = wb.deleteSheet(id);
       run.undo = () => wb.insertSheet(removed);
@@ -489,6 +491,55 @@ function applyTab(run, action, restore) {
   run.changed.sheets.push(id);
   run.changed.structure = true;
   return { out: "applied", inverse: { action: inverse, restore: rewriteAll(run, before, frameOf(wb), gone, inserted, restore) }, changed: run.changed };
+}
+
+const lastVisible = () => refusal("last_visible", "a workbook shows at least one tab");
+
+// A tab's color and hidden mark. The inverse is a changeSheet with the old values of the fields the
+// action names. A tab is hidden only while another tab is shown. The tab is listed in `looks`, not
+// in `sheets`: no formula reads a tab's look, so the engine binds nothing again.
+function applyChangeSheet(run, action) {
+  const bad = tabProblem(action);
+  if (bad !== null) return refusal("bad_action", bad);
+  const { wb } = run;
+  const tabs = wb.sheets();
+  const tab = tabs.find((t) => t.id === action.sheet) ?? null;
+  if (!tab) return refusal("missing_sheet", `no tab ${JSON.stringify(action.sheet)}`);
+  if (action.hidden === true && !tab.hidden && tabs.every((one) => one === tab || one.hidden)) return lastVisible();
+  const was = {};
+  const next = {};
+  if (action.color !== undefined) {
+    was.color = tab.color ?? null;
+    next.color = action.color;
+  }
+  if (action.hidden !== undefined) {
+    was.hidden = tab.hidden === true;
+    next.hidden = action.hidden;
+  }
+  wb.changeSheet(tab.id, next);
+  run.undo = () => wb.changeSheet(tab.id, was);
+  run.changed.looks.push(tab.id);
+  return { out: "applied", inverse: { action: { v: 1, t: "changeSheet", sheet: tab.id, ...was }, restore: [] }, changed: run.changed };
+}
+
+// The workbook's settings. The inverse sets each named setting back, null for its default.
+function applySettings(run, action) {
+  const bad = settingsProblem(action);
+  if (bad !== null) return refusal("bad_action", bad);
+  const { wb } = run;
+  const was = wb.settings();
+  const next = { ...was };
+  const back = {};
+  for (const key of Object.keys(action.set)) {
+    back[key] = was[key] ?? null;
+    if (action.set[key] === null) delete next[key];
+    else next[key] = action.set[key];
+  }
+  const clean = cleanSettings(next);
+  wb.setSettings(clean);
+  run.undo = () => wb.setSettings(was);
+  for (const key of Object.keys(action.set)) if (was[key] !== clean[key]) run.changed.settings.push(key);
+  return { out: "applied", inverse: { action: { v: 1, t: "settings", set: back }, restore: [] }, changed: run.changed };
 }
 
 // What is wrong with a tab action's shape, or null. Both workbooks take only what both read the same
@@ -513,10 +564,17 @@ export function tabProblem(action) {
   if (action.v !== 1 || !text(id) || id === "~") return "a tab action names a tab by a non-empty id";
   if (action.t === "renameSheet" && !text(action.name)) return "a tab's name is a non-empty text";
   if (action.t === "moveSheet" && !isKey(action.pos)) return "a tab's place is an order key";
+  if (action.t === "changeSheet") {
+    if (action.color === undefined && action.hidden === undefined) return "a changeSheet changes a color or a hidden mark";
+    if (action.color !== undefined && action.color !== null && !COLOR.test(action.color)) return "a tab's color is written #rrggbb, or null for none";
+    if (action.hidden !== undefined && typeof action.hidden !== "boolean") return "a tab's hidden mark is true or false";
+  }
   if (action.t === "insertSheet") {
     if (action.sheet === null || typeof action.sheet !== "object" || Array.isArray(action.sheet)) return "a new tab is a record";
     const { name, pos, html } = action.sheet;
     if (!text(name) || !isKey(pos) || typeof html !== "string") return "a new tab has a name, an order key and its table's bytes";
+    if (action.sheet.color !== undefined && !COLOR.test(action.sheet.color)) return "a new tab's color is written #rrggbb";
+    if (action.sheet.hidden !== undefined && action.sheet.hidden !== true) return "a new tab's hidden mark is true or absent";
     try {
       gridModel(html, 0);
     } catch {

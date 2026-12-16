@@ -44,7 +44,7 @@ export function fnv1a(text, hash = OFFSET) {
 export const hex = (hash) => hash.toString(16).padStart(8, "0");
 
 export function cellInput(cell) {
-  if (!cell || cell.hidden) return "";
+  if (!cell || cell.hidden || cell.spill) return "";
   return cell.f ?? cell.v ?? cell.text;
 }
 

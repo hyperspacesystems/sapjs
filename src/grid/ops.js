@@ -234,7 +234,7 @@ function checkRowRecords(action) {
   action.rows.forEach((record, index) => {
     if (record === null || typeof record !== "object" || Array.isArray(record)) bad(`rows[${index}] is a record`);
     for (const key of Object.keys(record)) if (!ROW_FIELDS.includes(key)) bad(`${key} is not a field of a rows record`);
-    if (record.hidden !== undefined && !(insert && record.hidden === true)) bad("a row is hidden only as an undo puts it back: hiding waits for step X2");
+    if (record.hidden !== undefined && (typeof record.hidden !== "boolean" || (insert && record.hidden !== true))) bad(`rows[${index}].hidden is true or false, and true or absent in an insert`);
     checkId(record.id, `rows[${index}] id`);
     if (insert || record.pos !== undefined) checkKey(record.pos, `rows[${index}].pos`);
     if (record.height !== undefined) checkHeight(record.height, `rows[${index}].height`, !insert);
@@ -246,8 +246,8 @@ function checkRowRecords(action) {
     }
     if (record.frozen !== undefined && typeof record.frozen !== "boolean") bad(`rows[${index}].frozen is true or false`);
     if (insert && record.cells !== undefined) checkRowCells(action.rows, index);
-    if (!insert && record.pos === undefined && record.height === undefined && record.style === undefined) {
-      bad(`rows[${index}] changes no pos, no height and no style`);
+    if (!insert && record.pos === undefined && record.height === undefined && record.style === undefined && record.hidden === undefined) {
+      bad(`rows[${index}] changes no pos, no height, no style and no hidden`);
     }
     if (seen.has(record.id)) bad(`the record ${record.id} is brought twice`);
     seen.add(record.id);
@@ -279,7 +279,7 @@ function checkColRecords(action) {
   action.cols.forEach((record, index) => {
     if (record === null || typeof record !== "object" || Array.isArray(record)) bad(`cols[${index}] is a record`);
     for (const key of Object.keys(record)) if (!COL_FIELDS.includes(key)) bad(`${key} is not a field of a cols record`);
-    if (record.hidden !== undefined && !(insert && record.hidden === true)) bad("a column is hidden only as an undo puts it back: hiding waits for step X2");
+    if (record.hidden !== undefined && (typeof record.hidden !== "boolean" || (insert && record.hidden !== true))) bad(`cols[${index}].hidden is true or false, and true or absent in an insert`);
     checkId(record.id, `cols[${index}] id`);
     if (insert || record.pos !== undefined) checkKey(record.pos, `cols[${index}].pos`);
     if (record.width !== undefined) checkWidth(record.width, `cols[${index}].width`, !insert);
@@ -291,7 +291,7 @@ function checkColRecords(action) {
       }
     }
     if (insert && record.cells !== undefined) checkColCells(action.cols, index);
-    if (!insert && record.pos === undefined && record.width === undefined && record.fmt === undefined) bad(`cols[${index}] changes no pos, no width and no fmt`);
+    if (!insert && record.pos === undefined && record.width === undefined && record.fmt === undefined && record.hidden === undefined) bad(`cols[${index}] changes no pos, no width, no fmt and no hidden`);
     if (seen.has(record.id)) bad(`the record ${record.id} is brought twice`);
     seen.add(record.id);
   });
@@ -386,7 +386,7 @@ function oneRef(text, anyTab) {
 function checkRule(rule, what) {
   const problem = ruleProblem(rule);
   if (problem !== null) bad(`${what}: ${problem}`);
-  for (const key of ["id", "pos", "range", "source", "a", "b", "f", "style", "title"]) if (rule[key] !== undefined) checkText(rule[key], `${what}.${key}`);
+  for (const key of ["id", "pos", "range", "source", "a", "b", "f", "style", "title", "x-title", "y-title"]) if (rule[key] !== undefined) checkText(rule[key], `${what}.${key}`);
   if (!isKey(rule.pos)) bad(`${what}.pos is an order key`);
   if (!oneRef(rule.range, false)) bad(`${what}.range is one range on its own tab`);
   if (areaOf(rule.range) === null) bad(`${what}.range is within the sheet's limits`);
@@ -611,6 +611,7 @@ export function targets(action) {
         out.push([action.sheet, "row", record.id, "rowstyle"]);
       }
       if (record.style !== undefined) out.push([action.sheet, "row", record.id, "rowstyle"]);
+      if (record.hidden !== undefined) out.push([action.sheet, "row", record.id, "hidden"]);
     }
   }
   if (action.t === "changeCols") {
@@ -618,6 +619,7 @@ export function targets(action) {
       if (record.pos !== undefined) out.push([action.sheet, "col", record.id, "pos"]);
       if (record.width !== undefined) out.push([action.sheet, "col", record.id, "width"]);
       if (record.fmt !== undefined) out.push([action.sheet, "col", record.id, "fmt"]);
+      if (record.hidden !== undefined) out.push([action.sheet, "col", record.id, "hidden"]);
     }
   }
   if (action.t !== "deleteRows" && action.t !== "changeRows" && action.t !== "deleteCols" && action.t !== "changeCols") {
@@ -1267,6 +1269,11 @@ function writeChange(backing, action, { formulas }) {
       before.style = row.style === undefined ? "" : row.style;
       rows.push({ sheet: action.sheet, row: record.id, kind: record.height !== undefined ? "height" : "style" });
     }
+    if (record.hidden !== undefined) {
+      before.hidden = row.hidden === true;
+      rows.push({ sheet: action.sheet, row: record.id, kind: "hidden" });
+      backing.putRow(from, { hidden: record.hidden ? true : undefined });
+    }
     const frozen = inOnePass ? frozenBefore : backing.frozen().rows;
     if (record.pos !== undefined) backing.putRow(from, { pos: record.pos });
     if (record.height !== undefined || record.style !== undefined) backing.putRow(from, { style: style === "" ? undefined : style });
@@ -1443,6 +1450,11 @@ function writeChangeCols(backing, action, { derive, formulas }) {
     if (record.fmt !== undefined) {
       before.fmt = col.fmt ?? null;
       cols.push({ sheet: action.sheet, col: record.id, kind: "fmt" });
+    }
+    if (record.hidden !== undefined) {
+      before.hidden = col.hidden === true;
+      cols.push({ sheet: action.sheet, col: record.id, kind: "hidden" });
+      backing.putCol(from, { hidden: record.hidden ? true : undefined });
     }
     const frozen = backing.frozen().cols;
     if (record.pos !== undefined) backing.putCol(from, { pos: record.pos });

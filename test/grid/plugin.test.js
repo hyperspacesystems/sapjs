@@ -12,6 +12,7 @@ import { keysBetween } from "../../src/grid/codec/order-keys.js";
 import { patchGrid } from "../../src/grid/codec/patch.js";
 import { gridModel } from "../../src/grid/codec/read.js";
 import { tableHtml } from "../../src/grid/codec/write.js";
+import { VOCABULARY } from "../../src/grid/vocabulary.js";
 import { detectDelimiter, parseDelimited, protectField, writeDelimited } from "../../src/grid/csv.js";
 import { adjustDecimals, fmtKind, formatValue } from "../../src/grid/format.js";
 import { newId } from "../../src/grid/grid.js";
@@ -154,6 +155,8 @@ test("Sap.grid exists after install, and Sap.use called twice still gives one gr
   expect(Sap.grid.tokenize).toBe(tokenize);
   // ClayJS's number-format menu and decimals buttons read these two.
   expect([Sap.grid.fmtKind, Sap.grid.adjustDecimals]).toEqual([fmtKind, adjustDecimals]);
+  // ClayJS's format menus, chart panel and region setting read their choices here.
+  expect(Sap.grid.vocabulary).toBe(VOCABULARY);
   // A host's chart panel holds a drawing to the codec's rule and reads a save's drawings back.
   expect([Sap.grid.drawingProblem, Sap.grid.drawingsIn, Sap.grid.areaOf].map((fn) => typeof fn)).toEqual(["function", "function", "function"]);
 

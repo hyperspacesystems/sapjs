@@ -15,6 +15,11 @@ test("the style vocabulary is the bounded list", () => {
     "border-right",
     "border-bottom",
     "border-left",
+    "font-family",
+    "font-size",
+    "vertical-align",
+    "writing-mode",
+    "text-orientation",
   ]);
 });
 

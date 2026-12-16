@@ -8,6 +8,15 @@ const RULES = (rules) => TABLE("<table grid>", `<template rules>\n${rules}\n</te
 const R = '<rule data-id="k" data-pos="G" kind="check" range="A1:A9"></rule>';
 
 export const MISSES = [
+  ['cell <td n f="=1" spill>1</td>', CELLS('<td n f="=1" spill>1</td>')],
+  ['cell <td n spill fmt="0">1</td> (order)', CELLS('<td n spill fmt="0">1</td>')],
+  ['cell <td spill="">1</td>', CELLS('<td spill="">1</td>')],
+  ['cell <td spill colspan="2">a</td>', CELLS('<td spill colspan="2">a</td><td hidden></td>')],
+  ['rule legend="middle"', RULES('<rule data-id="k" data-pos="G" kind="chart" range="A1:B2" source="A1:B2" type="line" legend="middle"></rule>')],
+  ['rule colors="#4A90E2"', RULES('<rule data-id="k" data-pos="G" kind="chart" range="A1:B2" source="A1:B2" type="line" colors="#4A90E2"></rule>')],
+  ['rule x-title on a pie', RULES('<rule data-id="k" data-pos="G" kind="chart" range="A1:B2" source="A1:B2" type="pie" x-title="Month"></rule>')],
+  ['rule labels=""', RULES('<rule data-id="k" data-pos="G" kind="chart" range="A1:B2" source="A1:B2" type="line" labels=""></rule>')],
+  ['rule legend on a list', RULES('<rule data-id="k" data-pos="G" kind="list" range="A1:A2" items="a" legend="top"></rule>')],
   ["cell <td>&copy 2026</td>", CELLS("<td>&copy 2026</td>")],
   ["cell <td>a&notit;b</td>", CELLS("<td>a&notit;b</td>")],
   ["cell <td>&#0;</td>", CELLS("<td>&#0;</td>")],

@@ -15,18 +15,21 @@ col      = '<col data-id="' aval '" data-pos="' aval '"' [' fmt="' aval '"'] [' 
 thead    = '<thead>' {ws row} ws '</thead>'
 tbody    = '<tbody>' {ws row} ws '</tbody>'
 row      = '<tr data-id="' aval '" data-pos="' aval '"' [' hidden'] [' style="' aval '"'] '>' {cell} '</tr>'
-cell     = '<td' [' n'] [' t'] [' f="' aval '"'] [' v="' aval '"'] [' fmt="' aval '"']
+cell     = '<td' [' n'] [' t'] [' f="' aval '"'] [' v="' aval '"'] [' fmt="' aval '"'] [' spill']
            [' colspan="' count '"'] [' rowspan="' count '"'] [' hidden'] [' style="' aval '"'] '>' text '</td>'
 rules    = '<template rules>' {ws rule} ws '</template>'        at least one rule
 rule     = '<rule data-id="' aval '" data-pos="' aval '" kind="' kind '" range="' aval '"'
            [' items="' aval '"'] [' source="' aval '"'] [' open'] [' test="' test '"'] [' a="' aval '"'] [' b="' aval '"']
            [' f="' aval '"'] [' style="' aval '"'] [' low="' color '"'] [' mid="' color '"'] [' high="' color '"']
-           [' type="' type '"'] [' title="' aval '"'] [' stacked'] [' series="rows"'] '></rule>'
+           [' type="' type '"'] [' title="' aval '"'] [' stacked'] [' series="rows"']
+           [' x-title="' aval '"'] [' y-title="' aval '"'] [' labels'] [' legend="' legend '"'] [' colors="' colors '"'] '></rule>'
 kind     = 'check' | 'list' | 'when' | 'scale' | 'chart'
 type     = 'column' | 'bar' | 'line' | 'area' | 'pie' | 'scatter'
 test     = 'gt' | 'ge' | 'lt' | 'le' | 'eq' | 'ne' | 'contains' | 'starts' | 'ends' | 'between' | 'outside'
          | 'empty' | 'filled' | 'duplicate' | 'unique' | 'formula'
 color    = '#' 6 * ('0'..'9' | 'a'..'f')
+legend   = 'top' | 'bottom' | 'left' | 'right' | 'none'
+colors   = color {',' color}                                at most 12 colors
 aval     = { any character except '"' '&' CR NUL  |  '&amp;'  |  '&quot;' }
 text     = { any character except '<' '>' '&' CR NUL  |  '&amp;'  |  '&lt;'  |  '&gt;' }
 count    = '0' | ('1'..'9') {'0'..'9'}        at most 7 characters
@@ -37,6 +40,7 @@ Value limits on `count`: `freeze-cols` is at least 1 (a table with no frozen col
 Further rules the grammar alone does not show:
 
 - A cell with `hidden` has empty text. A `hidden` row or column is a row or column a person hid; it keeps its cells and its place, and the reader reads its values as any other's.
+- A cell with `spill` is a filled cell: a value an array formula in another cell (its home cell) wrote. Its value is read as any other's (its `v` or its text), so a host or an agent reading the table sees the results, but it is no one's input: the digest counts its input as empty, and no action carries the mark. A filled cell holds no `f` and is never in a merge (no `colspan`, `rowspan` or `hidden`).
 - A row's last cell is never a bare `<td></td>`: the writer drops trailing empty cells, so the reader refuses a row that ends with one.
 - Rows in `thead` are the frozen rows. A table has at most one `thead`, and it comes before every `tbody`.
 - The writer always emits a `colgroup` and at least one `tbody`; the reader accepts a table without them, since the grammar marks them optional, and the fixpoint holds row by row and column by column.
@@ -55,7 +59,7 @@ Each `<rule>` is one checkbox column, dropdown, conditional format or color scal
 - `list`: each cell shows a dropdown of `items` (a JSON array of 1 to 500 strings, each 1 to 255 characters with no carriage return, NUL or half of a surrogate pair, written exactly as `JSON.stringify` writes it) or of the values in `source` (an A1 range, which may name another tab). Exactly one of the two. With `open`, a value not in the list is kept and marked; without it, the app refuses it.
 - `when`: each cell for which `test` holds takes `style`. `a` and `b` hold the compared values as stored text: `between` and `outside` take both, `empty`, `filled`, `duplicate` and `unique` take neither, every other test takes `a`, and `formula` takes `f`, a formula written for the range's top-left cell. No other attribute.
 - `scale`: each number in the range takes a background between `low` (the range's smallest number), the optional `mid` (its middle) and `high` (its largest).
-- `chart`: a chart drawn over the cells of `range` from the values in `source` (an A1 range, which may name another tab). `type` is one of `column` (vertical bars), `bar` (horizontal bars), `line`, `area`, `pie` and `scatter`. `title` is optional, 1 to 255 characters with no carriage return, NUL or half of a surrogate pair. `stacked` stacks the series, and only a `column`, `bar` or `area` chart takes it. `series="rows"` makes each row of `source` one series; without it each column is one. No other attribute. A chart's `range` is one cell or one closed range on its own tab, top-left cell first, no `$`, within column XFD and row 9999999.
+- `chart`: a chart drawn over the cells of `range` from the values in `source` (an A1 range, which may name another tab). `type` is one of `column` (vertical bars), `bar` (horizontal bars), `line`, `area`, `pie` and `scatter`. `title` is optional, 1 to 255 characters with no carriage return, NUL or half of a surrogate pair. `stacked` stacks the series, and only a `column`, `bar` or `area` chart takes it. `series="rows"` makes each row of `source` one series; without it each column is one. `x-title` and `y-title` name the axes (the title's text rule; a `pie` takes neither). `labels` draws each value beside its mark. `legend` places the legend (`top`, `bottom`, `left`, `right`, or `none` for no legend; absent means the drawer's default). `colors` gives the series colors in order, 1 to 12 `#rrggbb` values joined by commas; a series past the list takes the drawer's color. Each is left out at its default. No other attribute. A chart's `range` is one cell or one closed range on its own tab, top-left cell first, no `$`, within column XFD and row 9999999.
 
 What a chart shows:
 
@@ -67,9 +71,9 @@ What a chart shows:
 A rule covers places in the sheet. Inserting or deleting rows and columns moves its range and source as a formula's references move (a range whose rows are all gone removes the rule); moving or sorting rows leaves them where they are. A `when` rule's `f` is written for the range's top-left cell: its relative parts move with that corner, and its `$` parts keep naming their row or column.
 A chart's box is a picture over the cells: it keeps its size when rows or columns come or go outside it. An end past the tab's last row moves back one row for each row a step removes before a row that stays, and on one row for each row a step puts before a row that stays; rows added or removed after the last row that stays move it not at all. Columns likewise. An end whose row and every row after it a step removes is past the edge after it, and moves as such an end does.
 
-A miss, beyond the grammar: an empty block, an attribute a kind does not take, a missing attribute a kind needs, `items` not written as `JSON.stringify` writes it, a chart rule with no `source`, a `type` not in the list, `stacked` on a `line`, `pie` or `scatter`, a `series` other than `rows`, a chart `range` that is not one cell or a closed range top-left cell first within column XFD and row 9999999, a `title` over 255 characters or holding a carriage return, NUL or half a character.
+A miss, beyond the grammar: an empty block, an attribute a kind does not take, a missing attribute a kind needs, `items` not written as `JSON.stringify` writes it, a chart rule with no `source`, a `type` not in the list, `stacked` on a `line`, `pie` or `scatter`, a `series` other than `rows`, a chart `range` that is not one cell or a closed range top-left cell first within column XFD and row 9999999, a `title` over 255 characters or holding a carriage return, NUL or half a character, an axis title on a `pie` or breaking the title's rule, a `legend` not in the list, a `colors` list that is empty, longer than 12 or holds a value not written `#rrggbb`.
 
-Model: `sheet.rules?: Rule[]`, absent when the table has none. `Rule { id, pos, kind, range, items?: string[], source?, open?: true, test?, a?, b?, f?, style?, low?, mid?, high?, type?, title?, stacked?: true, series?: "rows" }`.
+Model: `sheet.rules?: Rule[]`, absent when the table has none. `Rule { id, pos, kind, range, items?: string[], source?, open?: true, test?, a?, b?, f?, style?, low?, mid?, high?, type?, title?, stacked?: true, series?: "rows", "x-title"?, "y-title"?, labels?: true, legend?, colors? }`: each key is its attribute's name.
 
 ## Charts' drawings
 
@@ -108,10 +112,11 @@ The model the writer takes and the reader returns (frozen at Gate A):
 // sheet: { id, name, pos, freezeCols?: number, stale?: true, cols: Col[], rows: Row[], rules?: Rule[] }
 // Col:   { id, pos, fmt?: string, hidden?: true, width?: number }
 // Row:   { id, pos, frozen?: true, hidden?: true, style?: string, cells: (Cell | null)[] }   trailing nulls are not stored
-// Cell:  { text: string, n?: true, t?: true, f?: string, v?: string, fmt?: string,
+// Cell:  { text: string, n?: true, t?: true, f?: string, v?: string, fmt?: string, spill?: true,
 //          colspan?: number, rowspan?: number, hidden?: true, style?: string }
 // Rule:  { id, pos, kind: "check" | "list" | "when" | "scale" | "chart", range, items?: string[], source?, open?: true,
-//          test?, a?, b?, f?, style?, low?, mid?, high?, type?, title?, stacked?: true, series?: "rows" }
+//          test?, a?, b?, f?, style?, low?, mid?, high?, type?, title?, stacked?: true, series?: "rows",
+//          "x-title"?, "y-title"?, labels?: true, legend?, colors? }
 ```
 
 The reader returns `null` for a bare `<td></td>`.
@@ -147,7 +152,7 @@ A miss is not an error for a read: the caller takes the tree route (parses the t
 [rowId, filled, mass, inputsHash, columnsHash, mask]
 ```
 
-- `input` of a cell: `f`, else `v`, else the text; a hidden (covered) cell's input is empty. A recalculation changes only `v` of a formula cell, so it changes no digest.
+- `input` of a cell: `f`, else `v`, else the text; a hidden (covered) cell's input and a filled (`spill`) cell's input are empty. A recalculation changes only `v` of a formula cell, so it changes no digest.
 - `filled`: cells with a non-empty input. `mass`: the sum of each input's length after trim, in UTF-16 code units.
 - `inputsHash`: FNV-1a 32 bit over the UTF-8 bytes of every cell's input followed by a NUL, in column order, as 8 lowercase hex digits.
 - `columnsHash`: the XOR of FNV-1a of each filled cell's column id (`#<index>` when the column has no id), as 8 hex digits.

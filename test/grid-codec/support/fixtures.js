@@ -676,6 +676,36 @@ function escapes() {
   };
 }
 
+function looks() {
+  const colKeys = keysBetween(null, null, 3);
+  const rowKeys = keysBetween(null, null, 5);
+  return {
+    sheets: [
+      {
+        id: "lk",
+        name: "Looks",
+        pos: "G",
+        cols: [
+          { id: "lk-c0", pos: colKeys[0], fmt: "€#,##0.00" },
+          { id: "lk-c1", pos: colKeys[1], hidden: true },
+          { id: "lk-c2", pos: colKeys[2], fmt: "d/m/yyyy" },
+        ],
+        rows: [
+          { id: "lk-r1", pos: rowKeys[0], cells: [cell("Head", { style: "font-weight:bold;font-family:Georgia;font-size:14pt;vertical-align:top" }), cell("Up", { style: "writing-mode:sideways-lr" }), cell("Down", { style: "writing-mode:vertical-rl;text-orientation:upright" })] },
+          { id: "lk-r2", pos: rowKeys[1], cells: [cell("€1.00", { n: true, v: "1", f: "=SEQUENCE(3)" }), cell("£1,200", { n: true, v: "1200", fmt: "£#,##0" }), cell("14/3/2026", { n: true, v: "46095" })] },
+          { id: "lk-r3", pos: rowKeys[2], cells: [cell("€2.00", { n: true, v: "2", spill: true }), cell("R$3.50", { n: true, v: "3.5", fmt: "R$#,##0.00" }), cell("14.3.2026 12:00", { n: true, v: "46095.5", fmt: "d.m.yyyy h:mm" })] },
+          { id: "lk-r4", pos: rowKeys[3], cells: [cell("3.0", { n: true, v: "3", fmt: "0.0", spill: true, style: "color:#cc0000" })] },
+          { id: "lk-r5", pos: rowKeys[4], hidden: true, cells: [cell("tucked")] },
+        ],
+        rules: [
+          { id: "lk-k1", pos: "G", kind: "chart", range: "E2:J14", source: "A1:C4", type: "line", title: "Sales", "x-title": "Month", "y-title": "Euros & more", labels: true, legend: "bottom", colors: "#4a90e2,#e94e77" },
+          { id: "lk-k2", pos: "V", kind: "chart", range: "E16:J28", source: "A1:B4", type: "pie", legend: "none" },
+        ],
+      },
+    ],
+  };
+}
+
 export const FIXTURES = {
   tiny,
   "budget-20k": standard,
@@ -689,6 +719,7 @@ export const FIXTURES = {
   hidden,
   "tall-merge": tallMerge,
   rules,
+  looks,
 };
 
 const attr = (name, value) => ` ${name}="${attrEscape(value)}"`;

@@ -18,7 +18,7 @@ import { buildKeys } from "./key-vectors.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GOLDEN = join(HERE, "..", "golden");
-const GOLDENS = ["tiny", "merged", "styled", "formulas-formatted", "empty", "two-tabs", "escapes", "hidden", "tall-merge", "rules"];
+const GOLDENS = ["tiny", "merged", "styled", "formulas-formatted", "empty", "two-tabs", "escapes", "hidden", "tall-merge", "rules", "looks"];
 const SEED = 20261111;
 const MUTANTS = 400;
 const RULE_MUTANTS = 100;

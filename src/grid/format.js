@@ -16,7 +16,8 @@ export const US = {
   monthsShort: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
 };
 
-const FAMILY = /^(\$?)(#,##0|0)(?:\.(0{1,15}))?(%?)$/;
+const FAMILY = /^((?:\$|£|€|R\$)?)(#,##0|0)(?:\.(0{1,15}))?(%?)$/;
+export const CURRENCY_MARKS = ["$", "£", "€", "R$"];
 
 const formatters = [];
 
@@ -44,6 +45,13 @@ const CODES = new Map([
   ["m/d/yyyy h:mm", { kind: "datetime", text: (date, c) => `${date.m}/${date.d}/${pad(date.y, 4)} ${c.h}:${pad(c.m, 2)}` }],
   ["m/d/yyyy h:mm:ss", { kind: "datetime", text: (date, c) => `${date.m}/${date.d}/${pad(date.y, 4)} ${c.h}:${pad(c.m, 2)}:${pad(c.s, 2)}` }],
 ]);
+
+for (const sep of ["/", ".", "-"]) {
+  const day = (date) => `${date.d}${sep}${date.m}${sep}${pad(date.y, 4)}`;
+  CODES.set(`d${sep}m${sep}yyyy`, { kind: "date", text: day });
+  CODES.set(`d${sep}m${sep}yyyy h:mm`, { kind: "datetime", text: (date, c) => `${day(date)} ${c.h}:${pad(c.m, 2)}` });
+  CODES.set(`d${sep}m${sep}yyyy h:mm:ss`, { kind: "datetime", text: (date, c) => `${day(date)} ${c.h}:${pad(c.m, 2)}:${pad(c.s, 2)}` });
+}
 
 const code = (fmt) => (typeof fmt === "string" ? CODES.get(fmt) : undefined);
 
@@ -88,7 +96,7 @@ function numberValue(text, match, locale) {
   const sign = negative && !blank ? "-" : "";
   const int = rounded.int.replace(/^0+(?=\d)/, "");
   const grouped = code === "#,##0" ? int.replace(/\B(?=(\d{3})+$)/g, locale.group) : int;
-  const currency = currencyMark ? locale.currency : "";
+  const currency = currencyMark;
   const point = places ? locale.point + rounded.frac : "";
   const percent = percentMark ? "%" : "";
   return sign + currency + grouped + point + percent;

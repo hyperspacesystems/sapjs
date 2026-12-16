@@ -101,6 +101,7 @@ function readCell(src, i) {
   if (src.startsWith(' f="', i)) { cell.f = readAval(src, i + 4); i = cursor; bare = false; }
   if (src.startsWith(' v="', i)) { cell.v = readAval(src, i + 4); i = cursor; bare = false; }
   if (src.startsWith(' fmt="', i)) { cell.fmt = readAval(src, i + 6); i = cursor; bare = false; }
+  if (flag(src, i, " spill")) { cell.spill = true; i += 6; bare = false; }
   if (src.startsWith(' colspan="', i)) { cell.colspan = readCount(src, i + 10, 2); i = expect(src, cursor, '"'); bare = false; }
   if (src.startsWith(' rowspan="', i)) { cell.rowspan = readCount(src, i + 10, 2); i = expect(src, cursor, '"'); bare = false; }
   if (flag(src, i, " hidden")) { cell.hidden = true; i += 7; bare = false; }
@@ -111,6 +112,7 @@ function readCell(src, i) {
   const text = decode(src.slice(i, lt), TEXT_REFS, TEXT_DECODED, i);
   cursor = expect(src, lt, "</td>");
   if (cell.hidden && text !== "") miss("a hidden cell with text", i);
+  if (cell.spill && (cell.f !== undefined || cell.colspan !== undefined || cell.rowspan !== undefined || cell.hidden)) miss("a filled cell with a formula or in a merge", i);
   if (bare && text === "") return null;
   return Object.assign({ text }, cell);
 }

@@ -21,3 +21,5 @@ export { modelWorkbook } from "./workbook-backing.js";
 export { domWorkbook } from "./workbook-dom.js";
 export { createEngine } from "./formula/engine.js";
 export { sheetCodec, docOf, parseId } from "./room-codec.js";
+export { VOCABULARY } from "./vocabulary.js";
+export { REGIONS, cleanSettings, settingsJson } from "./settings.js";

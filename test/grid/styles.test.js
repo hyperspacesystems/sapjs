@@ -170,14 +170,14 @@ test("styles through actions", () => {
 
 test("a style the engine did not write keeps its look", () => {
   const store = backing();
-  store.sheet.rows[0].cells[0].style = "color:#333333;font-size:20px";
+  store.sheet.rows[0].cells[0].style = "color:#333333;letter-spacing:2px";
   const before = bytesOf(store);
 
   const bold = { v: 1, t: "format", sheet: S, cells: [["r1", "ca", { style: { "font-weight": "bold" } }]] };
   const out = apply(store, bold, { derive });
   expect(out.out).toBe("applied");
   expect(rowLine(bytesOf(store), "r1"))
-    .toEqual(expect.stringContaining('<td style="font-weight:bold;color:#333333;font-size:20px">Name</td>'));
+    .toEqual(expect.stringContaining('<td style="font-weight:bold;color:#333333;letter-spacing:2px">Name</td>'));
 
   const back = apply(store, out.inverse, { derive });
   expect(back.out).toBe("applied");

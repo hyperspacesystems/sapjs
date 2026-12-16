@@ -24,6 +24,30 @@ const BASIC = {
 
 const SIDES = ["border-top", "border-right", "border-bottom", "border-left"];
 
+// Fonts every Mac, Windows, iPhone and Android phone draws without loading one (Android maps each
+// name to its own face), written without quotes.
+export const FONT_FAMILIES = ["Arial", "Courier New", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana"];
+const FONT_BY_NAME = new Map(FONT_FAMILIES.map((name) => [name.toLowerCase(), name]));
+export const MIN_FONT_POINTS = 6;
+export const MAX_FONT_POINTS = 96;
+export const VERTICAL_ALIGNS = ["top", "middle", "bottom"];
+// The three text rotations Sheet offers, as the style each one writes.
+export const ROTATIONS = {
+  up: { "writing-mode": "sideways-lr" },
+  down: { "writing-mode": "vertical-rl" },
+  stacked: { "writing-mode": "vertical-rl", "text-orientation": "upright" },
+};
+const ROTATION_VALUES = { "writing-mode": new Set(["sideways-lr", "vertical-rl"]), "text-orientation": new Set(["upright"]) };
+
+// A font size in whole points, from points or from pixels (4 pixels are 3 points), or null
+// outside 6 to 96.
+function points(value) {
+  const m = /^(\d+(?:\.\d+)?)(pt|px)$/.exec(value.trim().toLowerCase());
+  if (!m) return null;
+  const n = Math.round(m[2] === "px" ? (Number(m[1]) * 3) / 4 : Number(m[1]));
+  return n >= MIN_FONT_POINTS && n <= MAX_FONT_POINTS ? `${n}pt` : null;
+}
+
 const known = (name) => Object.prototype.hasOwnProperty.call(BASIC, name);
 
 const colorOf = (value) => {
@@ -68,6 +92,22 @@ export function cleanDeclaration(property, value) {
     return ["font-weight", value];
   }
   if (property === "color" || property === "background-color") return [property, colorOf(value)];
+  if (property === "font-size") {
+    const size = points(value);
+    return size === null ? null : ["font-size", size];
+  }
+  if (property === "vertical-align") {
+    const lower = value.trim().toLowerCase();
+    return VERTICAL_ALIGNS.includes(lower) ? ["vertical-align", lower] : null;
+  }
+  if (property === "font-family") {
+    const name = FONT_BY_NAME.get(value.split(",")[0].trim().toLowerCase());
+    return name === undefined ? null : ["font-family", name];
+  }
+  if (Object.hasOwn(ROTATION_VALUES, property)) {
+    const lower = value.trim().toLowerCase();
+    return ROTATION_VALUES[property].has(lower) ? [property, lower] : null;
+  }
   if (property === "background") {
     const color = singleColor(value);
     return color === null ? ["background", value] : ["background-color", color];

@@ -3,11 +3,14 @@
 // actions only through these members; every replica (the room on the host, a tab's admitted copy,
 // a test) applies the same actions through the same `applyWorkbook`, so they write the same bytes.
 //
-// A doc is plain data: { tabs: [{ id, name, pos, sheet }] } in tab order, each `sheet` a grid
-// model with no `stale` mark (the mark is worked out when the bytes are written). Ids are strings:
+// A doc is plain data: { tabs: [{ id, name, pos, color?, hidden?, sheet }], settings? } in tab
+// order, each `sheet` a grid model with no `stale` mark (the mark is worked out when the bytes are
+// written), and `settings` the workbook's settings (`settings.js`), absent at their defaults. Ids
+// are strings:
 //   S          a tab                         S/R        a row record
 //   S//C       a column record               S/R/C      a cell that exists and no merge covers
 //   S#...      a place a tab action needs    S/R#flat   a row a sort may move
+//   ~#KEY      a workbook setting (no tab id is "~")
 // where S is the tab id with encodeURIComponent, so it holds no "/" or "#".
 //
 // The core decides an edit was saved when the file has what it needs (law C8), so this codec
@@ -16,12 +19,13 @@
 // cell that would land in a record they deleted, is left as it is, and `apply` names it in `skipped`.
 
 import { applyWorkbook, frameOf, tabProblem } from "./workbook.js";
-import { byPos, modelWorkbook } from "./workbook-backing.js";
+import { byPos, modelWorkbook, tabLook } from "./workbook-backing.js";
+import { cleanSettings, parseSettings, SETTINGS_KEYS, settingsJson, settingsProblem } from "./settings.js";
 import { boxesApart, clearedBetween, cutsFrozen, mergeBoxes, needs as needsOf, creates as createsOf, orderedCols, orderedRows, ruleRefusal, targets as targetsOf, validate as validateOne } from "./ops.js";
 import { scanGrid } from "./codec/scan.js";
 import { createSheetWriter } from "./codec/cached-writer.js";
 import { chartsHtml, drawingProblem } from "./codec/charts.js";
-import { byRule, copyRule } from "./codec/rules.js";
+import { byRule, COLOR, copyRule } from "./codec/rules.js";
 import { gridModel } from "./codec/read.js";
 import { fnv1a, hex } from "./codec/digest.js";
 import { effectiveFmt, waitsForFormatter, contentOf } from "./content.js";
@@ -30,7 +34,7 @@ import { fromIds, meaning, print, shiftRows } from "./formula/text.js";
 import { isKey } from "./codec/order-keys.js";
 
 export const ROOM_CODEC_NAME = "sheet";
-export const ROOM_CODEC_VERSION = 2;
+export const ROOM_CODEC_VERSION = 3;
 
 // One operation per target, or per this many bytes of the action, whichever is more: 128
 // operations then stay under 63 KiB on the wire even when every byte of a part is escaped once
@@ -38,8 +42,11 @@ export const ROOM_CODEC_VERSION = 2;
 export const OP_BYTES = 224;
 const UNSEEN_CAP = 500;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const TAB_KINDS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet"]);
-const TAB_FIELDS = { insertSheet: ["v", "t", "sheet"], deleteSheet: ["v", "t", "sheet"], renameSheet: ["v", "t", "sheet", "name"], moveSheet: ["v", "t", "sheet", "pos"] };
+const TAB_KINDS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet", "changeSheet"]);
+const TAB_FIELDS = { insertSheet: ["v", "t", "sheet"], deleteSheet: ["v", "t", "sheet"], renameSheet: ["v", "t", "sheet", "name"], moveSheet: ["v", "t", "sheet", "pos"], changeSheet: ["v", "t", "sheet", "color", "hidden"] };
+const BOOK = "~";
+// A tab action or the settings action: neither writes a row, a column or a cell.
+const outsideSheets = (action) => TAB_KINDS.has(action.t) || action.t === "settings";
 const NULL_REVERT = Object.freeze({ v: 1, t: "revert", of: null, step: null, wrote: [] });
 
 // UTF-8 bytes of text, counted without TextEncoder, which some test environments (jsdom) lack. A
@@ -103,19 +110,27 @@ const colAt = (sheet, id) => lookup(sheet, "cols", id);
 
 // The doc as a workbook backing; the backing copies each sheet, so a refused step leaves the
 // doc as it was.
-const workbookOf = (doc) => modelWorkbook(doc.tabs);
+const workbookOf = (doc) => modelWorkbook(doc.tabs, doc.settings);
+
+const withSettings = (doc, settings) => {
+  const clean = cleanSettings(settings);
+  if (Object.keys(clean).length === 0) delete doc.settings;
+  else doc.settings = clean;
+  return doc;
+};
 
 function take(doc, wb) {
   const tabs = wb.sheets().map((tab) => {
     const sheet = tab.backing.sheet;
     delete sheet.stale;
-    return { id: tab.id, name: tab.name, pos: tab.pos, sheet };
+    return { id: tab.id, name: tab.name, pos: tab.pos, ...tabLook(tab), sheet };
   });
   doc.tabs.splice(0, doc.tabs.length, ...tabs);
+  withSettings(doc, wb.settings());
 }
 
 // The doc a tab's workbook shows, without a copy: for `seen` on the author's view.
-export const docOf = (wb) => ({ tabs: wb.sheets().map((tab) => ({ id: tab.id, name: tab.name, pos: tab.pos, sheet: tab.backing.sheet })) });
+export const docOf = (wb) => withSettings({ tabs: wb.sheets().map((tab) => ({ id: tab.id, name: tab.name, pos: tab.pos, ...tabLook(tab), sheet: tab.backing.sheet })) }, wb.settings());
 
 const frameOfDoc = (doc) => frameOf(modelWorkbookView(doc));
 // A read-only workbook over the doc's sheets, for frames: no copy.
@@ -189,8 +204,11 @@ function write(doc, record, extras = null) {
   let out = "";
   for (const tab of doc.tabs) {
     const sheet = staleOf(tab, result) ? { ...tab.sheet, stale: true } : tab.sheet;
-    out += `<section item="" data-id="${attrEscape(tab.id)}" data-pos="${attrEscape(tab.pos)}"><h2 bind="name">${textEscape(tab.name)}</h2>${writer.table(tab.id, sheet, result)}${chartsHtml(sheet.rules, (id) => drawing(tab.id, id))}</section>\n`;
+    const look = `${tab.color ? ` tab-color="${tab.color}"` : ""}${tab.hidden ? ' tab-hidden=""' : ""}`;
+    out += `<section item="" data-id="${attrEscape(tab.id)}" data-pos="${attrEscape(tab.pos)}"${look}><h2 bind="name">${textEscape(tab.name)}</h2>${writer.table(tab.id, sheet, result)}${chartsHtml(sheet.rules, (id) => drawing(tab.id, id))}</section>\n`;
   }
+  const settings = settingsJson(doc.settings);
+  if (settings !== null) out += `<script type="application/json" sheet-settings="">${settings}</script>\n`;
   return `${out}<script type="application/json" sheet-commit="">${JSON.stringify(record ?? {}).replaceAll("<", "\\u003c")}</script>`;
 }
 
@@ -231,6 +249,7 @@ function read(bytes) {
   const src = String(bytes);
   const tabs = [];
   let record;
+  let settings;
   let commits = 0;
   let i = space(src, 0);
   while (i < src.length) {
@@ -268,8 +287,18 @@ function read(bytes) {
         at = space(src, close + 9);
       }
       if (!src.startsWith("</section>", at)) throw new Error(`sheet codec: tab ${JSON.stringify(id)} holds more than its name, its table and its charts' drawings`);
-      tabs.push({ id, name: decode(raw), pos: tag.attrs.get("data-pos") ?? "", sheet });
+      for (const row of sheet.rows) dropFilled(row);
+      const color = tag.attrs.get("tab-color");
+      tabs.push({ id, name: decode(raw), pos: tag.attrs.get("data-pos") ?? "", ...tabLook({ color: color !== undefined && COLOR.test(color) ? color : undefined, hidden: tag.attrs.has("tab-hidden") }), sheet });
       i = space(src, at + 10);
+      continue;
+    }
+    if (tag?.name === "script" && tag.attrs.has("sheet-settings")) {
+      const close = src.indexOf("</script>", tag.end);
+      if (close < 0) throw new Error("sheet codec: an open settings block");
+      if (settings !== undefined) throw new Error("sheet codec: the workbook has two settings blocks");
+      settings = parseSettings(src.slice(tag.end, close));
+      i = space(src, close + 9);
       continue;
     }
     if (tag?.name === "script" && tag.attrs.has("sheet-commit")) {
@@ -285,7 +314,21 @@ function read(bytes) {
   if (commits !== 1) throw new Error(commits === 0 ? "sheet codec: the workbook has no commit record" : "sheet codec: the workbook has two commit records");
   if (tabs.length === 0) throw new Error("sheet codec: the workbook has no tab");
   tabs.sort(byPos);
-  return { record, doc: { tabs } };
+  return { record, doc: withSettings({ tabs }, settings) };
+}
+
+// A filled cell (`spill`) holds an array formula's result, which the engine writes again: the
+// room keeps its format and style and drops its value and mark.
+function dropFilled(row) {
+  if (!row.cells.some((cell) => cell?.spill)) return;
+  row.cells = row.cells.map((cell) => {
+    if (!cell?.spill) return cell;
+    const kept = { text: "" };
+    if (cell.fmt !== undefined) kept.fmt = cell.fmt;
+    if (cell.style !== undefined) kept.style = cell.style;
+    return kept.fmt === undefined && kept.style === undefined ? null : kept;
+  });
+  while (row.cells.length > 0 && row.cells.at(-1) === null) row.cells.pop();
 }
 
 // The drawings a workbook's bytes hold, as `write`'s `extras.drawing` takes them: a writer that
@@ -349,6 +392,7 @@ const rulePrint = (sheet, rule) =>
 // One target's value as a fingerprint: what `seen` records and `conflicts` compares.
 function targetPrint(doc, frame, target) {
   const { sheet: s, row: r, col: c, extra } = parseId(target);
+  if (s === BOOK) return settingPrint(doc, extra);
   const tab = tabIn(doc, s);
   if (!tab) return fp("~gone");
   if (r !== null && c !== null) {
@@ -374,6 +418,7 @@ function targetPrint(doc, frame, target) {
   }
   if (extra === "name") return fp(tab.name);
   if (extra === "pos") return fp(tab.pos);
+  if (extra === "color" || extra === "hidden") return WROTE_KINDS[`tab:${extra}`](tab);
   return WROTE_KINDS[extra === "freezeCols" ? "freeze:cols" : "freeze:rows"](tab);
 }
 
@@ -471,6 +516,7 @@ const isWrote = (entry) => {
   const has = (id, want) => (want ? text(id) && ID.test(id) : id === null);
   if (kind === "cell") return has(r, true) && has(c, true);
   if (text(kind) && kind.startsWith("rule:")) return cleanRuleId(kind.slice(5)) && has(r, false) && has(c, false);
+  if (text(kind) && kind.startsWith("settings:")) return entry[0] === BOOK && SETTINGS_KEYS.includes(kind.slice(9)) && has(r, false) && has(c, false);
   if (kind === "sort:row" || (text(kind) && kind.startsWith("row:"))) return kind in WROTE_KINDS || kind === "sort:row" ? has(r, true) && has(c, false) : false;
   if (!(kind in WROTE_KINDS)) return false;
   return kind.startsWith("col:") ? has(r, false) && has(c, true) : has(r, false) && has(c, false);
@@ -519,6 +565,7 @@ function validate(action) {
     if (action.t === "revert") return validRevert(action);
     if (action.t === "sort") return validSort(action);
     if (action.t === "move") return validMove(action);
+    if (action.t === "settings") return Object.keys(action).every((key) => key === "v" || key === "t" || key === "set") && settingsProblem(action) === null;
     if (TAB_KINDS.has(action.t)) return Object.keys(action).every((key) => TAB_FIELDS[action.t].includes(key)) && tabProblem(action) === null && (action.t !== "insertSheet" || roomRulesProblem(insertedRules(action)) === null);
     validateOne(withoutRefs(action));
     return true;
@@ -578,7 +625,9 @@ function recordNeeds(action) {
   if (action.t === "insertSheet") return [];
   // A workbook keeps one tab: a place, not a value, so an undo that would delete the last tab is
   // refused by its needs ("Can't undo: it is the last tab").
-  if (action.t === "deleteSheet") return [tabId(action.sheet), `${tabId(action.sheet)}#others`];
+  if (action.t === "deleteSheet") return [tabId(action.sheet), `${tabId(action.sheet)}#others`, `${tabId(action.sheet)}#shown`];
+  if (action.t === "changeSheet" && action.hidden === true) return [tabId(action.sheet), `${tabId(action.sheet)}#shown`];
+  if (action.t === "settings") return [];
   if (TAB_KINDS.has(action.t)) return [tabId(action.sheet)];
   const plain = withoutRefs(action);
   const want = needsOf(plain);
@@ -589,7 +638,7 @@ function recordNeeds(action) {
 function needs(action) {
   if (action.t === "revert") return action.step ? revertNeeds(action.step.action) : [];
   // A new tab needs no free name: one a coworker's new tab took first gets "Sheet 2 (2)" (`apply`).
-  if (action.t === "insertSheet") return [];
+  if (action.t === "insertSheet" || action.t === "settings") return [];
   if (action.t === "renameSheet") return [tabId(action.sheet), `${tabId(action.sheet)}#name:${action.name.toLowerCase()}`];
   if (action.t === "move") return recordNeeds(action);
   if (action.t === "sort") {
@@ -602,7 +651,7 @@ function needs(action) {
 function creates(action) {
   if (action.t === "revert") return action.step ? creates(action.step.action) : [];
   if (action.t === "insertSheet") return [tabId(action.sheet.id)];
-  if (TAB_KINDS.has(action.t) || action.t === "sort" || action.t === "move") return [];
+  if (outsideSheets(action) || action.t === "sort" || action.t === "move") return [];
   const made = createsOf(withoutRefs(action));
   const s = sheetOf(action);
   return [...made.rows.map((r) => rowId(s, r)), ...made.cols.map((c) => colId(s, c)), ...[...made.rows, ...made.cols].map((id) => `${tabId(s)}#id:${id}`)];
@@ -627,6 +676,8 @@ function targets(action) {
   if (action.t === "renameSheet") return [`${tabId(action.sheet)}#name`];
   if (action.t === "moveSheet") return [`${tabId(action.sheet)}#pos`];
   if (action.t === "deleteSheet") return [];
+  if (action.t === "changeSheet") return ["color", "hidden"].filter((field) => action[field] !== undefined).map((field) => `${tabId(action.sheet)}#${field}`);
+  if (action.t === "settings") return Object.keys(action.set).map((key) => `${BOOK}#${key}`);
   if (action.t === "move") return uniq([...action.rows.flatMap((r) => action.cols.map((c) => cellId(action.sheet, r, c))), ...action.to.rows.flatMap((r) => action.to.cols.map((c) => cellId(action.to.sheet, r, c)))]);
   if (action.t === "sort") {
     if (action.cols === null) return action.rows.map((r) => `${rowId(action.sheet, r)}#pos`);
@@ -638,8 +689,10 @@ function targets(action) {
 function has(doc, id) {
   const { sheet: s, row: r, col: c, extra } = parseId(id);
   const tab = tabIn(doc, s);
+  if (s === BOOK) return r === null && c === null && SETTINGS_KEYS.includes(extra);
   if (extra !== null && r === null && c === null) {
     if (extra === "others") return doc.tabs.some((one) => one.id !== s);
+    if (extra === "shown") return tab?.hidden === true || doc.tabs.some((one) => one.id !== s && !one.hidden);
     if (extra.startsWith("id:")) return !!tab && (rowAt(tab.sheet, extra.slice(3)) >= 0 || colAt(tab.sheet, extra.slice(3)) >= 0);
     if (extra.startsWith("name:")) return !doc.tabs.some((one) => one.id !== s && one.name.toLowerCase() === extra.slice(5));
     if (!tab) return false;
@@ -734,12 +787,18 @@ const WROTE_KINDS = {
   "col:pos": (col) => fp(col.pos),
   "col:width": (col) => fp(String(col.width ?? "")),
   "col:fmt": (col) => fp(col.fmt ?? ""),
+  "row:hidden": (row) => fp(row.hidden ? "hidden" : ""),
+  "col:hidden": (col) => fp(col.hidden ? "hidden" : ""),
   "tab:name": (tab) => fp(tab.name),
   "tab:pos": (tab) => fp(tab.pos),
+  "tab:color": (tab) => fp(tab.color ?? ""),
+  "tab:hidden": (tab) => fp(tab.hidden ? "hidden" : ""),
   "freeze:rows": (tab) => fp(tab.sheet.rows.filter((row) => row.frozen).map((row) => row.id).join(",")),
   "freeze:cols": (tab) => fp(String(tab.sheet.freezeCols ?? 0)),
 };
-const KIND_OF = { pos: "pos", height: "style", rowstyle: "style", width: "width", fmt: "fmt", name: "name", freezeRows: "rows", freezeCols: "cols" };
+const KIND_OF = { pos: "pos", height: "style", rowstyle: "style", width: "width", fmt: "fmt", hidden: "hidden", name: "name", color: "color", freezeRows: "rows", freezeCols: "cols" };
+const TAB_FIELD_KINDS = new Set(["name", "pos", "color", "hidden"]);
+const settingPrint = (doc, key) => fp(doc.settings?.[key] ?? "");
 
 function sortRowPrint(doc, frame, s, sheet, row) {
   const formulas = row.cells.map((cell, c) => (cell && !cell.hidden && cell.f !== undefined ? `${sheet.cols[c].id}=${contentKey(doc, frame, s, cell)}` : null)).filter((one) => one !== null);
@@ -752,9 +811,10 @@ function wroteKind(target, sorted) {
   const { row: r, col: c, extra } = parseId(target);
   if (r !== null && c !== null) return "cell";
   if (extra === null) return null;
+  if (parseId(target).sheet === BOOK) return SETTINGS_KEYS.includes(extra) ? `settings:${extra}` : null;
   if (r !== null && sorted && extra === "pos") return "sort:row";
   if (r === null && c === null && extra.startsWith("rule:")) return extra;
-  const kind = r !== null ? `row:${KIND_OF[extra]}` : c !== null ? `col:${KIND_OF[extra]}` : extra === "name" || extra === "pos" ? `tab:${extra}` : `freeze:${KIND_OF[extra]}`;
+  const kind = r !== null ? `row:${KIND_OF[extra]}` : c !== null ? `col:${KIND_OF[extra]}` : TAB_FIELD_KINDS.has(extra) ? `tab:${extra}` : `freeze:${KIND_OF[extra]}`;
   return WROTE_KINDS[kind] ? kind : null;
 }
 
@@ -763,6 +823,8 @@ function wroteTarget([s, r, c, kind]) {
   if (kind === "cell") return cellId(s, r, c);
   if (kind === "sort:row" || kind === "row:pos") return `${rowId(s, r)}#pos`;
   if (kind === "row:style") return `${rowId(s, r)}#rowstyle`;
+  if (kind.startsWith("row:")) return `${rowId(s, r)}#${kind.slice(4)}`;
+  if (kind.startsWith("settings:")) return `${BOOK}#${kind.slice(9)}`;
   if (kind.startsWith("col:")) return `${colId(s, c)}#${kind.slice(4)}`;
   if (kind.startsWith("tab:")) return `${tabId(s)}#${kind.slice(4)}`;
   if (kind.startsWith("rule:")) return `${tabId(s)}#${kind}`;
@@ -771,6 +833,7 @@ function wroteTarget([s, r, c, kind]) {
 
 // A wrote entry's field as it is now, or null when its cell, row, column or tab is gone.
 function fieldPrint(doc, frame, [s, r, c, kind]) {
+  if (kind.startsWith("settings:")) return settingPrint(doc, kind.slice(9));
   const tab = tabIn(doc, s);
   if (!tab) return null;
   if (kind === "cell") {
@@ -816,6 +879,10 @@ const oneOrBatch = (parts) => (parts.length === 0 ? null : parts.length === 1 ? 
 // nothing is left. A sort goes whole or not at all: part of a sort would put two rows on one key.
 function filterStep(doc, action, skipped, dropped, live = null) {
   if (action === null) return null;
+  if (action.t === "settings") {
+    const set = Object.fromEntries(Object.entries(action.set).filter(([key]) => !skipped.has(`${BOOK}#${key}`)));
+    return Object.keys(set).length === 0 ? null : { ...action, set };
+  }
   const s = sheetOf(action);
   const tab = tabIn(doc, s);
   const state = live ?? { rows: new Set(tab?.sheet.rows.map((row) => row.id)), cols: new Set(tab?.sheet.cols.map((col) => col.id)) };
@@ -844,6 +911,11 @@ function filterStep(doc, action, skipped, dropped, live = null) {
   if (TAB_KINDS.has(action.t)) {
     if (action.t === "renameSheet") return skipped.has(`${tabId(s)}#name`) ? null : action;
     if (action.t === "moveSheet") return skipped.has(`${tabId(s)}#pos`) ? null : action;
+    if (action.t === "changeSheet") {
+      const next = { ...action };
+      for (const field of ["color", "hidden"]) if (skipped.has(`${tabId(s)}#${field}`)) delete next[field];
+      return next.color === undefined && next.hidden === undefined ? null : next;
+    }
     return action;
   }
   // A narrow sort's undo moves each row's cells home: a row a coworker deleted since drops out of
@@ -1001,7 +1073,7 @@ function freeNamed(doc, action, skipped) {
 // and named in `skipped`, and a row or column the step would delete that is already gone is left
 // out of the step (ClayJS law C15 counts it removed), so the rest of the undo still happens.
 function revertNeeds(action) {
-  return TAB_KINDS.has(action.t) ? recordNeeds(action) : [tabId(sheetOf(action))];
+  return outsideSheets(action) ? recordNeeds(action) : [tabId(sheetOf(action))];
 }
 
 // An undo in a room. Each field the undone action wrote is put back only while it still holds what
@@ -1016,7 +1088,7 @@ function applyRevert(doc, action) {
   const kept = freeNamed(doc, filterStep(doc, action.step.action, skipped, dropped), skipped);
   const tries = kept === null ? [] : [{ step: kept, lost: [] }];
   const made = { rows: new Set(), cols: new Set() };
-  for (const part of kept === null || TAB_KINDS.has(kept.t) || kept.t === "sort" || kept.t === "move" ? [] : unpack(kept)) {
+  for (const part of kept === null || outsideSheets(kept) || kept.t === "sort" || kept.t === "move" ? [] : unpack(kept)) {
     const one = createsOf(withoutRefs(part));
     for (const r of one.rows) made.rows.add(r);
     for (const c of one.cols) made.cols.add(c);
@@ -1037,7 +1109,7 @@ function applyRevert(doc, action) {
   // Last, the step's deletes alone: an undo that takes away records does so even when the reducer
   // refuses the rest, because `removes` names them and the core counts them gone. Not for a step
   // that also brings records back: that one is refused below, so nothing it creates goes missing.
-  const deletes = kept === null || TAB_KINDS.has(kept.t) || kept.t === "sort" || kept.t === "move" || creates(action).length > 0 ? null : oneOrBatch(unpack(kept).filter((part) => part.t === "deleteRows" || part.t === "deleteCols"));
+  const deletes = kept === null || outsideSheets(kept) || kept.t === "sort" || kept.t === "move" || creates(action).length > 0 ? null : oneOrBatch(unpack(kept).filter((part) => part.t === "deleteRows" || part.t === "deleteCols"));
   if (deletes !== null && !tries.some((one) => JSON.stringify(one.step) === JSON.stringify(deletes))) {
     const gone = new Set(unpack(deletes).flatMap((part) => (part.t === "deleteRows" ? part.rows : part.cols)));
     const lost = action.wrote.map(wroteTarget).filter((target) => {
@@ -1051,7 +1123,9 @@ function applyRevert(doc, action) {
     const gone = new Set([...skipped, ...dropped, ...one.lost]);
     const restore = action.step.restore.filter(([s, r, c]) => !gone.has(cellId(s, r, c)));
     const wb = workbookOf(doc);
-    const out = applyWorkbook(wb, { action: one.step, restore, rules: (action.step.rules ?? []).filter(([s, id]) => !gone.has(ruleId(s, id))) }, {});
+    // A moved rule has an entry on each tab; when either is gone the whole rule stays where it is.
+    const lostRules = new Set((action.step.rules ?? []).filter(([s, id]) => gone.has(ruleId(s, id))).map(([, id]) => id));
+    const out = applyWorkbook(wb, { action: one.step, restore, rules: (action.step.rules ?? []).filter(([, id]) => !lostRules.has(id)) }, {});
     if (out.out !== "applied") {
       refused = out;
       continue;
@@ -1072,7 +1146,7 @@ function revertOf(doc, action, step) {
   if (action.t === "move") {
     const landed = new Set(action.to.rows.flatMap((r) => action.to.cols.map((c) => cellId(action.to.sheet, r, c))));
     const emptied = action.rows.flatMap((r) => action.cols.map((c) => cellId(action.sheet, r, c))).filter((id) => !landed.has(id));
-    return { v: 1, t: "revert", of: null, step, wrote: wroteOf(doc, frameOfDoc(doc), emptied, false) };
+    return { v: 1, t: "revert", of: null, step, wrote: wroteOf(doc, frameOfDoc(doc), [...emptied, ...(step?.rules ?? []).map(([s, id]) => ruleId(s, id))], false) };
   }
   const made = action.t === "insertSheet" ? [...cellsOfRecord(doc, action.sheet.id, "tab").map(([id]) => id), ...(tabIn(doc, action.sheet.id)?.sheet.rules ?? []).map((rule) => ruleId(action.sheet.id, rule.id))] : [];
   const sorted = action.t === "sort" && action.cols === null;
@@ -1120,12 +1194,12 @@ function mergeBox(doc, action) {
 // Value targets: what an author saw and a conflict names. A merge's cleared cells and a narrow
 // sort's cells are judged like a paste's (design 3.7); a whole-width sort's row keys, like any
 // move, are not, so a coworker's edit stays on its line.
-const VALUE_KINDS = new Set(["set", "format", "changeRows", "changeCols", "merge", "sort", "move", "renameSheet", "freeze", "rules", "batch"]);
+const VALUE_KINDS = new Set(["set", "format", "changeRows", "changeCols", "merge", "sort", "move", "renameSheet", "changeSheet", "settings", "freeze", "rules", "batch"]);
 const isValueTarget = (target) => {
   const { row: r, col: c, extra } = parseId(target);
   if (r !== null && c !== null) return extra !== "span";
   if (r !== null || c !== null) return extra !== null && extra !== "pos";
-  return extra === "name" || extra === "freezeRows" || extra === "freezeCols" || (extra !== null && extra.startsWith("rule:"));
+  return extra === "name" || extra === "color" || extra === "hidden" || extra === "freezeRows" || extra === "freezeCols" || (extra !== null && extra.startsWith("rule:")) || SETTINGS_KEYS.includes(extra);
 };
 const valueTargets = (action) => (VALUE_KINDS.has(action.t) ? targets(action).filter(isValueTarget) : []);
 
@@ -1135,7 +1209,7 @@ function recordPrint(doc, frame, s, kind, id) {
   if (!tab) return fp("~gone");
   const cells = (list) => list.filter(Boolean).sort();
   if (kind === "tab") {
-    return fp([tab.name, tab.pos, tab.sheet.freezeCols ?? 0, ...cells(tab.sheet.cols.map((col) => `${col.id}=${colPrint(col)}`)), ...cells(tab.sheet.rows.map((row) => `${row.id}=${recordPrint(doc, frame, s, "row", row.id)}`)), ...cells((tab.sheet.rules ?? []).map((rule) => `${rule.id}=${rulePrint(tab.sheet, rule)}`))].join("\u0000"));
+    return fp([tab.name, tab.pos, tab.color ?? "", tab.hidden ? 1 : 0, tab.sheet.freezeCols ?? 0, ...cells(tab.sheet.cols.map((col) => `${col.id}=${colPrint(col)}`)), ...cells(tab.sheet.rows.map((row) => `${row.id}=${recordPrint(doc, frame, s, "row", row.id)}`)), ...cells((tab.sheet.rules ?? []).map((rule) => `${rule.id}=${rulePrint(tab.sheet, rule)}`))].join("\u0000"));
   }
   if (kind === "row") {
     const at = rowAt(tab.sheet, id);
@@ -1253,7 +1327,7 @@ function unseen(doc, action, saw) {
 
 // A copy `apply` may work on: `apply` puts new sheets in the doc and never changes one in
 // place, so the copy shares the original's sheets until then.
-const copyOf = (doc) => ({ tabs: [...doc.tabs] });
+const copyOf = (doc) => ({ ...doc, tabs: [...doc.tabs] });
 
 function holds(doc, action) {
   if (!needs(action).every((id) => has(doc, id))) return false;
@@ -1311,6 +1385,7 @@ const colName = (n) => {
 
 function current(doc, target) {
   const { sheet: s, row: r, col: c, extra } = parseId(target);
+  if (s === BOOK) return doc.settings?.[extra] ?? null;
   const tab = tabIn(doc, s);
   if (!tab) return null;
   if (r !== null && c !== null) {
@@ -1338,6 +1413,8 @@ function current(doc, target) {
   if (extra === "freezeRows") return tab.sheet.rows.filter((row) => row.frozen).at(-1)?.id ?? null;
   if (extra === "freezeCols") return tab.sheet.cols[(tab.sheet.freezeCols ?? 0) - 1]?.id ?? null;
   if (extra === "pos") return tab.pos;
+  if (extra === "color") return tab.color ?? null;
+  if (extra === "hidden") return tab.hidden === true;
   return tab.name;
 }
 
@@ -1358,6 +1435,8 @@ const TITLES = {
   deleteSheet: "Delete a tab",
   renameSheet: "Rename a tab",
   moveSheet: "Move a tab",
+  changeSheet: "Change a tab",
+  settings: "Change the region",
   sort: "Sort",
   move: "Cut and paste",
   rules: "Edit rules",
@@ -1374,6 +1453,7 @@ const RULE_LABELS = {
 
 function label(doc, target, stored = null) {
   const { sheet: s, row: r, col: c, extra } = parseId(target);
+  if (s === BOOK) return extra === "locale" ? "Region" : "Settings";
   const tab = tabIn(doc, s);
   if (!tab) return s;
   const name = tab.name;
@@ -1467,6 +1547,8 @@ function storedOf(doc, action, target, moved = null) {
       if (entry?.[2]?.[extra] !== undefined) return entry[2][extra];
     }
     if (part.t === "renameSheet" && extra === "name") return part.name;
+    if (part.t === "changeSheet" && part.sheet === s && (extra === "color" || extra === "hidden") && part[extra] !== undefined) return part[extra];
+    if (part.t === "settings" && s === BOOK && part.set[extra] !== undefined) return part.set[extra];
     if (part.t === "freeze" && (extra === "freezeRows" || extra === "freezeCols")) {
       const through = extra === "freezeRows" ? part.rowsThrough : part.colsThrough;
       if (through !== undefined) return through;
@@ -1621,7 +1703,10 @@ const docBytes = (doc) => utf8(JSON.stringify(doc));
 // are equal hold the same sheet for a room.
 function digest(doc) {
   const frame = frameOfDoc(doc);
-  return Object.fromEntries(doc.tabs.map((tab) => [tab.id, recordPrint(doc, frame, tab.id, "tab", tab.id)]));
+  const out = Object.fromEntries(doc.tabs.map((tab) => [tab.id, recordPrint(doc, frame, tab.id, "tab", tab.id)]));
+  const settings = settingsJson(doc.settings);
+  if (settings !== null) out[BOOK] = fp(settings);
+  return out;
 }
 
 // Calculates every formula in `doc` without a DOM and returns the `extras` function `write` takes.

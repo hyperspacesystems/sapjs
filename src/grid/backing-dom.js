@@ -27,8 +27,8 @@ import { contentOf, effectiveFmt } from "./content.js";
 import { fmtKind } from "./format.js";
 
 // A cell's fields as attributes, in the writer's order. A flag is an attribute with no value.
-const ATTRIBUTES = ["n", "t", "f", "v", "fmt", "colspan", "rowspan", "hidden", "style"];
-const FLAGS = new Set(["n", "t", "hidden"]);
+const ATTRIBUTES = ["n", "t", "f", "v", "fmt", "spill", "colspan", "rowspan", "hidden", "style"];
+const FLAGS = new Set(["n", "t", "spill", "hidden"]);
 const CELL_FIELDS = ["text", ...ATTRIBUTES];
 const FORMAT_FIELDS = ["fmt", "colspan", "rowspan", "hidden", "style"];
 const SPAN_FIELDS = ["colspan", "rowspan", "hidden"];

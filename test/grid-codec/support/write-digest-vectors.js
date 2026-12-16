@@ -12,7 +12,7 @@ import { keysBetween } from "../../../src/grid/codec/order-keys.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GOLDEN = join(HERE, "..", "golden");
-const NAMES = ["tiny", "merged", "styled", "formulas-formatted", "empty", "escapes"];
+const NAMES = ["tiny", "merged", "styled", "formulas-formatted", "empty", "escapes", "looks"];
 const FNV_TEXTS = ["", "a", "foobar", "é", "😀"];
 
 mkdirSync(GOLDEN, { recursive: true });

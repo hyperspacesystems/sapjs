@@ -224,8 +224,8 @@ test("a cut to another tab takes its dropdown along, and is refused while that t
 // Bug: an older tab skips a move it does not know and shows the wrong cells; the room can hold a
 // move back only if the codec says which actions are new.
 test("the codec says which version first takes an action", () => {
-  expect(ROOM_CODEC_VERSION).toBe(2);
-  expect(codec.version).toBe(2);
+  expect(ROOM_CODEC_VERSION).toBe(3);
+  expect(codec.version).toBe(3);
   expect(codec.since(CUT)).toBe(2);
   expect(codec.since({ v: 1, t: "sort", sheet: "s1", rows: ["r1", "r2"], cols: ["b"], to: ["r2", "r1"] })).toBe(2);
   expect(codec.since({ v: 1, t: "sort", sheet: "s1", rows: ["r1", "r2"], cols: ["b"] })).toBe(1);

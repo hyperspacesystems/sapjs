@@ -140,10 +140,10 @@ function rulesBlock(table, backing) {
 
 const noRecords = () => ({ added: [], removed: [], changed: [] });
 
-const CELL_FIELDS = ["text", "n", "t", "f", "v", "fmt", "colspan", "rowspan", "hidden", "style"];
+const CELL_FIELDS = ["text", "n", "t", "f", "v", "fmt", "spill", "colspan", "rowspan", "hidden", "style"];
 const FORMAT_FIELDS = ["fmt", "colspan", "rowspan", "hidden", "style"];
-const COL_FIELDS = ["id", "pos", "fmt", "width"];
-const ROW_FIELDS = ["id", "pos", "style"];
+const COL_FIELDS = ["id", "pos", "fmt", "hidden", "width"];
+const ROW_FIELDS = ["id", "pos", "hidden", "style"];
 
 const sameFields = (a, b, fields) => fields.every((key) => (a ? a[key] : undefined) === (b ? b[key] : undefined));
 
@@ -663,7 +663,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     const heard = () => {
       if (engine !== null) engine.announce(out.changed, id);
     };
-    const tabsChanged = engine !== null && out.changed.sheets.length > 0;
+    const tabsChanged = engine !== null && out.changed.sheets.length + (out.changed.looks?.length ?? 0) + (out.changed.settings?.length ?? 0) > 0;
     if (!tabsChanged && cells.length === 0 && [rows, cols].every((list) => list.added.length + list.removed.length + list.changed.length === 0) && parts.length === 0) {
       heard();
       return null;

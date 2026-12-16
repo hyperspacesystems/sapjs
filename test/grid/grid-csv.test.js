@@ -165,7 +165,7 @@ test("a column typed text keeps 02134", () => {
 
 test("export then import of every fixture gives the same contents", () => {
   const tables = goldenTables();
-  expect(tables.length).toBe(12);
+  expect(tables.length).toBe(13);
   for (const { name, html } of tables) {
     const source = live(html);
     if (source.grid.issues.length > 0) source.grid.repair();
@@ -188,7 +188,18 @@ test("export then import of every fixture gives the same contents", () => {
         [10, 1, "123", 123],
         [11, 1, "TRUE", true],
       ];
-      expect([name, mode, delimiter, differ]).toEqual([name, mode, delimiter, name !== "escapes#0" ? [] : mode === "shown" ? [...lost, [13, 2, 1200, "1,200 kg"]] : lost]);
+      // Typed input reads no currency mark but $ and no day-first date until the region reaches
+      // typed input, so the looks golden's shown export gives those cells back as text.
+      const unread = [
+        [2, 1, 1, "€1.00"],
+        [2, 2, 1200, "£1,200"],
+        [2, 3, 46095, "14/3/2026"],
+        [3, 1, 2, "€2.00"],
+        [3, 2, 3.5, "R$3.50"],
+        [3, 3, 46095.5, "14.3.2026 12:00"],
+      ];
+      const expected = name === "escapes#0" ? (mode === "shown" ? [...lost, [13, 2, 1200, "1,200 kg"]] : lost) : name === "looks#0" && mode === "shown" ? unread : [];
+      expect([name, mode, delimiter, differ]).toEqual([name, mode, delimiter, expected]);
     }
   }
 

@@ -535,7 +535,7 @@ test("merges follow columns", () => {
 const REFUSED = [
   ["a key that is not a key", insert([{ id: "c0", pos: "0" }]), "bad_key"],
   ["a moved key that is not a key", change([{ id: "cc", pos: "0" }]), "bad_key"],
-  ["a hidden change", change([{ id: "cc", hidden: true }]), "bad_action"],
+  ["a hidden mark that is not true or false", change([{ id: "cc", hidden: 1 }]), "bad_action"],
   ["a width of minus one", insert([{ id: "c0", pos: "5", width: -1 }]), "bad_action"],
   ["a width that is not a whole number", change([{ id: "cc", width: 1.5 }]), "bad_action"],
   ["a fmt longer than 255 characters", change([{ id: "cc", fmt: "0".repeat(256) }]), "bad_action"],

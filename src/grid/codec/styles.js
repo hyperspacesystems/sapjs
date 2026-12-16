@@ -16,6 +16,11 @@ export const STYLE_PROPERTIES = [
   "border-right",
   "border-bottom",
   "border-left",
+  "font-family",
+  "font-size",
+  "vertical-align",
+  "writing-mode",
+  "text-orientation",
 ];
 
 const ALLOWED = new Set(STYLE_PROPERTIES);

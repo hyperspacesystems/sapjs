@@ -25,6 +25,7 @@ import { createGrid, createSheets, newId } from "../grid/grid.js";
 import { editText, parseInput } from "../grid/input.js";
 import { drawingsIn, sheetCodec } from "../grid/room-codec.js";
 import { boundAction } from "../grid/workbook.js";
+import { VOCABULARY } from "../grid/vocabulary.js";
 import { MANIFEST } from "../plugin-manifest.js";
 
 const TABLE = "table[grid]";
@@ -57,6 +58,9 @@ export default {
       // fewer decimal, for a host's number-format menu and decimals buttons.
       fmtKind,
       adjustDecimals,
+      // The values a host's menus offer for fonts, font sizes, vertical places, rotations,
+      // currencies, chart legends and colors, and regions: each one the codec keeps.
+      vocabulary: VOCABULARY,
       // The formula tokenizer, which a host's editor reads for reference outlines and picking.
       tokenize,
       csv: { detectDelimiter, parseDelimited, writeDelimited, protectField },

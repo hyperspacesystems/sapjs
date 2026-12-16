@@ -5,10 +5,12 @@
 
 export const RULE_KINDS = ["check", "list", "when", "scale", "chart"];
 // The optional attributes, in the order the writer writes them and the reader reads them.
-export const RULE_FIELDS = ["items", "source", "open", "test", "a", "b", "f", "style", "low", "mid", "high", "type", "title", "stacked", "series"];
+export const RULE_FIELDS = ["items", "source", "open", "test", "a", "b", "f", "style", "low", "mid", "high", "type", "title", "stacked", "series", "x-title", "y-title", "labels", "legend", "colors"];
 // The attributes written bare, with no value.
-export const RULE_FLAGS = new Set(["open", "stacked"]);
+export const RULE_FLAGS = new Set(["open", "stacked", "labels"]);
 export const CHART_TYPES = ["column", "bar", "line", "area", "pie", "scatter"];
+export const LEGEND_PLACES = ["top", "bottom", "left", "right", "none"];
+export const MAX_SERIES_COLORS = 12;
 const STACKING = new Set(["column", "bar", "area"]);
 // What each conditional-format test compares the cell with.
 export const RULE_TESTS = {
@@ -22,7 +24,7 @@ export const MAX_ITEMS = 500;
 export const MAX_ITEM_LENGTH = 255;
 export const MAX_TITLE_LENGTH = 255;
 
-const COLOR = /^#[0-9a-f]{6}$/;
+export const COLOR = /^#[0-9a-f]{6}$/;
 const UNSAFE = /[\r\0]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const text = (value) => typeof value === "string" && value !== "";
 
@@ -74,7 +76,7 @@ export function ruleProblem(rule) {
     allowed.add("test");
     problem = need("style", ...compared);
   } else if (rule.kind === "chart") {
-    allowed.add("source").add("type").add("title").add("stacked").add("series");
+    allowed.add("source").add("type").add("title").add("stacked").add("series").add("x-title").add("y-title").add("labels").add("legend").add("colors");
     if (chartBox(rule.range) === null) return "a chart's range is A1 or A1:B2, top-left cell first, within XFD and row 9999999, with no $";
     if (!text(rule.source)) return "a chart rule has no source";
     if (!CHART_TYPES.includes(rule.type)) return `unknown chart type ${JSON.stringify(rule.type)}`;
@@ -83,6 +85,17 @@ export function ruleProblem(rule) {
     }
     if (rule.stacked !== undefined && (rule.stacked !== true || !STACKING.has(rule.type))) problem = "stacked is true or absent, and only on a column, bar or area chart";
     if (rule.series !== undefined && rule.series !== "rows") problem = "series is rows or absent";
+    for (const key of ["x-title", "y-title"]) {
+      if (rule[key] === undefined) continue;
+      if (rule.type === "pie") problem = "a pie chart has no axis titles";
+      else if (!text(rule[key]) || rule[key].length > MAX_TITLE_LENGTH || UNSAFE.test(rule[key])) problem = `an axis title is 1 to ${MAX_TITLE_LENGTH} characters with no carriage return, NUL or half a character`;
+    }
+    if (rule.labels !== undefined && rule.labels !== true) problem = "labels is true or absent";
+    if (rule.legend !== undefined && !LEGEND_PLACES.includes(rule.legend)) problem = `legend is one of ${LEGEND_PLACES.join(", ")}`;
+    if (rule.colors !== undefined) {
+      const colors = typeof rule.colors === "string" ? rule.colors.split(",") : [];
+      if (colors.length === 0 || colors.length > MAX_SERIES_COLORS || !colors.every((color) => COLOR.test(color))) problem = `colors is 1 to ${MAX_SERIES_COLORS} colors written #rrggbb, joined by commas`;
+    }
   } else if (rule.kind === "scale") {
     problem = need("low", "high");
     if (rule.mid !== undefined) allowed.add("mid");
@@ -90,7 +103,7 @@ export function ruleProblem(rule) {
   }
   if (problem !== null) return problem;
   for (const key of Object.keys(rule)) if (!allowed.has(key)) return `${key} is not a field of a ${rule.kind} rule`;
-  for (const key of ["source", "test", "a", "b", "f", "style", "title"]) if (rule[key] !== undefined && typeof rule[key] !== "string") return `${key} is text`;
+  for (const key of ["source", "test", "a", "b", "f", "style", "title", "x-title", "y-title", "legend", "colors"]) if (rule[key] !== undefined && typeof rule[key] !== "string") return `${key} is text`;
   return null;
 }
 

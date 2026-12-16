@@ -367,7 +367,7 @@ test("merges follow rows", () => {
 const REFUSED = [
   ["a key that is not a key", insert([{ id: "r0", pos: "0" }]), "bad_key"],
   ["a moved key that is not a key", change([{ id: "r3", pos: "0" }]), "bad_key"],
-  ["a hidden change", change([{ id: "r3", hidden: true }]), "bad_action"],
+  ["a hidden mark that is not true or false", change([{ id: "r3", hidden: "true" }]), "bad_action"],
   ["a height of zero", insert([{ id: "r0", pos: "5", height: 0 }]), "bad_action"],
   ["a height that is not a whole number", change([{ id: "r3", height: 1.5 }]), "bad_action"],
   ["a change that changes nothing", change([{ id: "r3" }]), "bad_action"],
