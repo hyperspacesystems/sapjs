@@ -31,12 +31,41 @@ test("a region change redraws every cell, and its undo puts the bytes back", () 
   const before = tableHtml(wb.sheets()[0].backing.sheet);
   const out = applyWorkbook(wb, { v: 1, t: "settings", set: { locale: "de" } });
   expect(out.out).toBe("applied");
-  expect(texts(wb)).toEqual([["1234,5", "5,00 €"], ["3/14/2026", "12,50 €"], ["Rent", "30.00 kg"]]);
+  expect(texts(wb)).toEqual([["1234,5", "5,00 €"], ["14.3.2026", "12,50 €"], ["Rent", "30.00 kg"]]);
   expect(wb.sheets()[0].backing.sheet.rows[0].cells[0]).toEqual({ text: "1234,5", n: true, v: "1234.5" });
-  expect(out.changed.cells.map(({ row, col }) => row + col)).toEqual(["r1c1", "r1c2", "r2c2"]);
+  expect(out.changed.cells.map(({ row, col }) => row + col)).toEqual(["r1c1", "r1c2", "r2c1", "r2c2"]);
   expect(out.changed.cells.every(({ before, after }) => JSON.stringify(before) === JSON.stringify(after))).toBe(true);
   expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
   expect(tableHtml(wb.sheets()[0].backing.sheet)).toBe(before);
+});
+
+// Guards: a date typed under the old region's preset code shows in the new region's order, as
+// Sheets redraws default-format dates on a locale change; a code a person chose stays, and the undo
+// and redo put back each code exactly. Bug: 14 March typed in a United States file still shows
+// 3/14/2026 after the file goes British, where it reads as 3 April; or an undo that recodes by the
+// region's presets turns a chosen d/m/yyyy into m/d/yyyy.
+test("a region change gives preset date and time codes the new region's, and its undo puts each code back", () => {
+  const timed = {
+    cols: [{ id: "c1", pos: "G" }, { id: "c2", pos: "H" }, { id: "c3", pos: "I", fmt: "m/d/yyyy" }],
+    rows: [
+      { id: "r1", pos: "G", cells: [{ text: "3/14/2026", n: true, v: "46095", fmt: "m/d/yyyy" }, { text: "1:30 PM", n: true, v: "0.5625", fmt: "h:mm AM/PM" }, { text: "3/14/2026", n: true, v: "46095" }] },
+      { id: "r2", pos: "H", cells: [{ text: "3/14/2026 13:30:00", n: true, v: "46095.5625", fmt: "m/d/yyyy h:mm:ss" }, { text: "14/3/2026", n: true, v: "46095", fmt: "d/m/yyyy" }, { text: "2026-03-14", n: true, v: "46095", fmt: "yyyy-mm-dd" }] },
+    ],
+  };
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "G", sheet: timed }]);
+  const before = tableHtml(wb.sheets()[0].backing.sheet);
+  const out = applyWorkbook(wb, { v: 1, t: "settings", set: { locale: "en-GB" } });
+  expect(out.out).toBe("applied");
+  const sheet = () => wb.sheets()[0].backing.sheet;
+  const fmts = () => [...sheet().rows.flatMap((row) => row.cells.map((cell) => cell.fmt ?? null)), sheet().cols[2].fmt];
+  expect(fmts()).toEqual(["d/m/yyyy", "h:mm", null, "d/m/yyyy h:mm:ss", "d/m/yyyy", "yyyy-mm-dd", "d/m/yyyy"]);
+  expect(texts(wb)).toEqual([["14/3/2026", "13:30", "14/3/2026"], ["14/3/2026 13:30:00", "14/3/2026", "2026-03-14"]]);
+  const after = tableHtml(sheet());
+  const undo = applyWorkbook(wb, out.inverse);
+  expect(undo.out).toBe("applied");
+  expect(tableHtml(sheet())).toBe(before);
+  expect(applyWorkbook(wb, undo.inverse).out).toBe("applied");
+  expect(tableHtml(sheet())).toBe(after);
 });
 
 // Guards: the page writes the same redrawn cells the room does. Bug: the page's table keeps the old

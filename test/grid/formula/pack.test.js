@@ -99,6 +99,18 @@ const CASES = [
   ["=HOUR(0.5625)", 13],
   ["=MINUTE(0.5625)", 30],
   ["=HOUR(-1)", "#NUM!"],
+  // Bug: HOUR and MINUTE read text with the number rules, so a typed time such as "14:30" was
+  // #VALUE!, and TIMEVALUE was #NAME?.
+  ['=HOUR("14:30")', 14],
+  ['=MINUTE("9:05")', 5],
+  ['=SECOND("14:30:15")', 15],
+  ['=HOUR("2:30 PM")', 14],
+  ['=HOUR("3/4/2026 14:30")', 14],
+  ['=HOUR("x")', "#VALUE!"],
+  ['=TIMEVALUE("14:30")', 14.5 / 24],
+  ['=TIMEVALUE("3/4/2026 6:00")', 0.25],
+  ['=TIMEVALUE("12")', "#VALUE!"],
+  ["=TIMEVALUE(0.5)", "#VALUE!"],
   ['=EXACT("a","A")', false],
   ['=EXACT(C1,"1")', true],
   ["=CHAR(65)", "A"],

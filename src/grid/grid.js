@@ -49,11 +49,12 @@ import { DelimitedError, detectDelimiter, parseDelimited, protectField, writeDel
 import { serial } from "./dates.js";
 import { fmtKind, onFormattersChanged } from "./format.js";
 import { editText, parseInput } from "./input.js";
-import { localEdit, neutralInput, typedFmt } from "./locale-text.js";
+import { localEdit, neutralInput, toLocalFormula, typedFmt } from "./locale-text.js";
 import { EN_US, localeOf } from "./locales.js";
 import { normalizeSheet } from "./normalize.js";
 import { createEngine } from "./formula/engine.js";
 import { inferFmt } from "./formula/infer-fmt.js";
+import { parse } from "./formula/text.js";
 import { apply as applyAction, GridRefused, remerges } from "./ops.js";
 import { formulaMatches } from "./rule-formula.js";
 import { applyWorkbook } from "./workbook.js";
@@ -720,7 +721,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
         const list = target?.cols();
         return target === undefined || row >= target.rows().length || col >= list.length ? null : effectiveFmt(target.cell(row, col), list[col]);
       };
-      const inferred = inferFmt(parsed.content.f, fmtHere, fileRegion().codes.date);
+      const inferred = inferFmt(parsed.content.f, fmtHere, fileRegion().codes.date, fileRegion().codes.timeSeconds);
       if (inferred !== null) parsed = { ...parsed, fmt: inferred };
     }
     const fmt = formats ? adoptFmt(effective, column?.fmt ?? null, parsed.fmt) : undefined;
@@ -905,6 +906,16 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     ruleMatches: refusing((f, area, { from = area } = {}) =>
       formulaMatches(f, bounds(area), { cellAt, size: { rows: backing.rows().length, cols: backing.cols().length }, sheet: nameOf(section), from: bounds(from) })),
     setRules: command((change) => buildRules(backing, change)),
+    // A conditional format's custom formula as a person types it in the Grid's region, with or
+    // without its "=", as the neutral formula a rule stores; null when it does not parse. And a
+    // stored rule formula as that person reads and types it.
+    ruleFormula: (text) => {
+      const typed = String(text ?? "").trim();
+      if (typed === "") return null;
+      const f = neutralInput(typed[0] === "=" ? typed : `=${typed}`, region());
+      return parse(f.slice(1)).error ? null : f;
+    },
+    ruleFormulaText: (f) => toLocalFormula(f, region()),
     // The region the Grid types and reads in, with its preset codes; and the region menu's step.
     region,
     setRegion: command((tag) => ({ v: 1, t: "settings", set: { locale: tag } })),

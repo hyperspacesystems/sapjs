@@ -37,6 +37,28 @@ test("a region change redraws the room's cells, and its revert puts the bytes ba
   expect(codec.write(doc, RECORD)).toBe(before);
 });
 
+// Guards: a region change from a coworker gives the room's preset dates the new region's code, and
+// its revert puts back each code it changed, leaving a cell a coworker wrote since and a code a
+// person chose. Bug: the room keeps 3/14/2026 under a German region, or its revert recodes the
+// chosen d.m.yyyy into m/d/yyyy, or writes over the coworker's cell.
+test("a region change recodes the room's preset dates, and its revert puts each code back", () => {
+  const doc = { tabs: [{ id: "s1", name: "Budget", pos: "V", sheet: table([["r1", "G", '<td n v="46095" fmt="m/d/yyyy">3/14/2026</td><td n v="46095" fmt="d.m.yyyy">14.3.2026</td>'], ["r2", "V", '<td n v="46095" fmt="m/d/yyyy">3/14/2026</td>']]) }] };
+  const before = codec.write(doc, RECORD);
+  const cell = (r, c) => doc.tabs[0].sheet.rows[r].cells[c];
+  const out = codec.apply(doc, { v: 1, t: "settings", set: { locale: "de" } });
+  expect(out.out).toBe("applied");
+  expect(codec.validate(out.inverse)).toBe(true);
+  expect([cell(0, 0), cell(0, 1), cell(1, 0)].map(({ fmt, text }) => [fmt, text])).toEqual([["d.m.yyyy", "14.3.2026"], ["d.m.yyyy", "14.3.2026"], ["d.m.yyyy", "14.3.2026"]]);
+  const copy = structuredClone(doc);
+  expect(codec.apply(doc, out.inverse).out).toBe("applied");
+  expect(codec.write(doc, RECORD)).toBe(before);
+  expect(codec.apply(copy, { v: 1, t: "set", sheet: "s1", cells: [["r2", "a", 46096]] }).out).toBe("applied");
+  const revert = codec.apply(copy, out.inverse);
+  expect(revert.out).toBe("applied");
+  const row = (r) => copy.tabs[0].sheet.rows[r].cells.map((one) => one && [one.fmt, one.text]);
+  expect([row(0), row(1)[0]]).toEqual([[["m/d/yyyy", "3/14/2026"], ["d.m.yyyy", "14.3.2026"]], ["d.m.yyyy", "15.3.2026"]]);
+});
+
 // Guards: the host's recalculation computes in the file's region. Bug: `results` builds its
 // workbook without the settings, so a German file's formulas are saved in United States marks.
 test("results computes in the doc's region", () => {

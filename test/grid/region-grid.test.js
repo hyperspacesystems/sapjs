@@ -1,5 +1,7 @@
 import { tableHtml } from "../../src/grid/codec/write.js";
 import { createGrid, createSheets } from "../../src/grid/grid.js";
+import { addFunctions } from "../../src/grid/formula/functions.js";
+import { PACK } from "../../src/grid/formula/pack.js";
 import { regionFor } from "../../src/grid/settings.js";
 
 global.__SAP_KEEP_CONSOLE__ = true;
@@ -47,6 +49,36 @@ test("a date formula shows its result in the file's date order", () => {
   const german = page("de").grid;
   german.set("A2", "=DATUM(2026;3;4)");
   expect([german.cell("A2").fmt, german.cell("A2").text]).toEqual(["d.m.yyyy", "4.3.2026"]);
+});
+
+// Guards: a time formula shows a time, in the file's clock, as Sheets shows =TIME(14,30,0) as
+// 2:30:00 PM. Bug: TIME and VALUE("14:30") bring no format, so the cell shows 0.6041666667.
+test("a time formula shows a time in the file's clock", () => {
+  const remove = addFunctions(PACK);
+  try {
+    const { grid } = page();
+    grid.set("A2", "=TIME(14,30,0)");
+    grid.set("A3", '=VALUE("14:30")');
+    grid.set("A4", '=VALUE("1,234")');
+    expect([grid.cell("A2").fmt, grid.cell("A2").text, grid.cell("A3").fmt, grid.cell("A3").text, grid.cell("A4").fmt]).toEqual(["h:mm:ss AM/PM", "2:30:00 PM", "h:mm:ss AM/PM", "2:30:00 PM", null]);
+    const british = page("en-GB").grid;
+    british.set("A2", "=TIME(14,30,0)");
+    expect([british.cell("A2").fmt, british.cell("A2").text]).toEqual(["h:mm:ss", "14:30:00"]);
+  } finally {
+    remove();
+  }
+});
+
+// Guards: the conditional format panel's custom formula reads as a cell formula does, in the file's
+// region, and stores the neutral form; a formula that does not parse reads as null, so the panel
+// can say so instead of saving it. Bug: a German person's =ZÄHLENWENN($A:$A;$A2)>1,5 is refused or
+// stored in German, which no engine reads.
+test("a rule's custom formula reads and shows in the file's region", () => {
+  const german = page("de").grid;
+  expect(german.ruleFormula("=ZÄHLENWENN($A:$A;$A2)>1,5")).toBe("=COUNTIF($A:$A,$A2)>1.5");
+  expect(german.ruleFormulaText("=COUNTIF($A:$A,$A2)>1.5")).toBe("=ZÄHLENWENN($A:$A;$A2)>1,5");
+  const { grid } = page();
+  expect([grid.ruleFormula("$B2>100"), grid.ruleFormula(" =$B2>100 "), grid.ruleFormula("=$B2>"), grid.ruleFormula("=SUM(")]).toEqual(["=$B2>100", "=$B2>100", null, null]);
 });
 
 // Guards: CSV export and import follow the file's region, and a number in a column with a format

@@ -61,12 +61,32 @@ const one = (count, body) => ({
   },
 });
 
-const part = (pick) =>
-  one(1, (value) => {
-    const number = toNumber(value);
+// A time argument: a number, or a text a person could type into a cell as a time or as a date with
+// a time ("14:30", "2:30 PM"), read in the file's region. A formula with no engine reads only numbers.
+function timeArg(value, ctx) {
+  const number = toNumber(value);
+  if (!isError(number) || typeof value !== "string") return number;
+  return ctx?.time?.(value) ?? error("#VALUE!");
+}
+
+const part = (pick) => ({
+  run(args, ctx) {
+    if (args.length !== 1) return error("#N/A");
+    const number = timeArg(single(args[0]), ctx);
     if (isError(number)) return number;
     return number < 0 ? error("#NUM!") : pick(clock(number));
-  });
+  },
+});
+
+// The time of day a text names, as a fraction of a day; a text that names no time or date, and any
+// value that is not text, is #VALUE!, as in Sheets.
+function timeValue(args, ctx) {
+  if (args.length !== 1) return error("#N/A");
+  const value = single(args[0]);
+  if (isError(value)) return value;
+  const read = typeof value === "string" ? ctx?.time?.(value) ?? null : null;
+  return read === null ? error("#VALUE!") : read - Math.floor(read);
+}
 
 function numberValue(args) {
   if (args.length < 1 || args.length > 3) return error("#N/A");
@@ -119,6 +139,8 @@ export const EVERYDAY = [
   } }],
   ["HOUR", part((c) => c.h)],
   ["MINUTE", part((c) => c.m)],
+  ["SECOND", part((c) => c.s)],
+  ["TIMEVALUE", { run: timeValue }],
   ["EXACT", one(2, (a, b) => {
     const left = toText(a);
     if (isError(left)) return left;

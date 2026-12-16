@@ -42,7 +42,7 @@ export const ELEMENTWISE = new Map([
   ...["ABS", "INT", "ROUND", "ROUNDUP", "ROUNDDOWN", "MOD", "POWER", "SQRT", "CEILING", "FLOOR"].map((name) => [name, ALL]),
   ...["LEFT", "RIGHT", "MID", "LEN", "LOWER", "UPPER", "PROPER", "TRIM", "SUBSTITUTE", "REPLACE", "FIND", "SEARCH", "TEXT", "VALUE", "EXACT", "REPT", "CHAR", "NUMBERVALUE", "REGEXMATCH", "HYPERLINK"].map((name) => [name, ALL]),
   ...["IF", "IFS", "IFERROR", "IFNA", "NOT", "ISBLANK", "ISNUMBER", "ISTEXT", "ISERROR", "ISNA", "ISLOGICAL", "ISEVEN", "ISODD", "SWITCH"].map((name) => [name, ALL]),
-  ...["YEAR", "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "DATE", "EDATE", "EOMONTH", "DATEVALUE", "DAYS", "DATEDIF", "HOUR", "MINUTE", "TIME"].map((name) => [name, ALL]),
+  ...["YEAR", "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "DATE", "EDATE", "EOMONTH", "DATEVALUE", "DAYS", "DATEDIF", "HOUR", "MINUTE", "SECOND", "TIME", "TIMEVALUE"].map((name) => [name, ALL]),
   ["VLOOKUP", [0, 2, 3]],
   ["HLOOKUP", [0, 2, 3]],
   ["MATCH", [0, 2]],

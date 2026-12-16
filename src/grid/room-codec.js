@@ -32,6 +32,7 @@ import { effectiveFmt, waitsForFormatter, contentOf } from "./content.js";
 import { createEngine } from "./formula/engine.js";
 import { fromIds, meaning, print, shiftRows } from "./formula/text.js";
 import { isKey } from "./codec/order-keys.js";
+import { localeOf, localeTags, timeCodes } from "./locales.js";
 
 export const ROOM_CODEC_NAME = "sheet";
 export const ROOM_CODEC_VERSION = 3;
@@ -45,7 +46,8 @@ const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const TAB_KINDS = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet", "changeSheet"]);
 const TAB_FIELDS = { insertSheet: ["v", "t", "sheet"], deleteSheet: ["v", "t", "sheet"], renameSheet: ["v", "t", "sheet", "name"], moveSheet: ["v", "t", "sheet", "pos"], changeSheet: ["v", "t", "sheet", "color", "hidden"] };
 const BOOK = "~";
-// A tab action or the settings action: neither writes a row, a column or a cell.
+// A tab action or the settings action: neither adds, removes nor needs a row, a column or a cell (a
+// region change rewrites cell and column formats in place).
 const outsideSheets = (action) => TAB_KINDS.has(action.t) || action.t === "settings";
 const NULL_REVERT = Object.freeze({ v: 1, t: "revert", of: null, step: null, wrote: [] });
 
@@ -510,6 +512,12 @@ const validRuleRestore = (entry) =>
   Array.isArray(entry) && entry.length === 4 && text(entry[0]) && text(entry[1]) &&
   entry.slice(2).every((rule) => rule === null || (rule !== null && typeof rule === "object" && rule.id === entry[1] && ruleRefusal(rule) === null));
 
+// A format restore entry, as a region change's inverse writes it (workbook.js applySettings):
+// [sheet, row, col, fmt], row null for a column's format, fmt one of a region's date and time codes.
+const TIME_CODES = new Set(localeTags().flatMap((tag) => timeCodes(localeOf(tag))));
+const validFormatRestore = (entry) =>
+  Array.isArray(entry) && entry.length === 4 && text(entry[0]) && (entry[1] === null || text(entry[1])) && text(entry[2]) && TIME_CODES.has(entry[3]);
+
 const isWrote = (entry) => {
   if (!Array.isArray(entry) || entry.length !== 5 || !text(entry[0]) || !text(entry[4])) return false;
   const [, r, c, kind] = entry;
@@ -529,7 +537,7 @@ function validRevert(action) {
   if (action.step === null) return action.wrote.length === 0;
   const { step } = action;
   if (!step || typeof step !== "object" || Object.keys(step).some((key) => key !== "action" && key !== "restore" && key !== "rules")) return false;
-  if (!Array.isArray(step.restore) || !step.restore.every(validRestore)) return false;
+  if (!Array.isArray(step.restore) || !step.restore.every(step.action?.t === "settings" ? validFormatRestore : validRestore)) return false;
   if (step.rules !== undefined && !(Array.isArray(step.rules) && step.rules.every(validRuleRestore))) return false;
   return step.action?.t !== "revert" && validate(step.action);
 }
@@ -1121,7 +1129,7 @@ function applyRevert(doc, action) {
   let refused = null;
   for (const one of tries) {
     const gone = new Set([...skipped, ...dropped, ...one.lost]);
-    const restore = action.step.restore.filter(([s, r, c]) => !gone.has(cellId(s, r, c)));
+    const restore = action.step.restore.filter(([s, r, c]) => !gone.has(r === null ? `${colId(s, c)}#fmt` : cellId(s, r, c)));
     const wb = workbookOf(doc);
     // A moved rule has an entry on each tab; when either is gone the whole rule stays where it is.
     const lostRules = new Set((action.step.rules ?? []).filter(([s, id]) => gone.has(ruleId(s, id))).map(([, id]) => id));
@@ -1141,7 +1149,8 @@ function applyRevert(doc, action) {
 
 // The revert that undoes `action`, which just applied with workbook inverse `step`: `wrote` guards
 // every field the action wrote and every field its undo will write (a format change's undo also
-// writes each cell's shown text). A new tab's cells count as written.
+// writes each cell's shown text, and a region change's undo each format it recoded). A new tab's
+// cells count as written.
 function revertOf(doc, action, step) {
   if (action.t === "move") {
     const landed = new Set(action.to.rows.flatMap((r) => action.to.cols.map((c) => cellId(action.to.sheet, r, c))));
@@ -1151,7 +1160,8 @@ function revertOf(doc, action, step) {
   const made = action.t === "insertSheet" ? [...cellsOfRecord(doc, action.sheet.id, "tab").map(([id]) => id), ...(tabIn(doc, action.sheet.id)?.sheet.rules ?? []).map((rule) => ruleId(action.sheet.id, rule.id))] : [];
   const sorted = action.t === "sort" && action.cols === null;
   const permutes = step?.action?.t === "sort" && step.action.to !== undefined;
-  return { v: 1, t: "revert", of: null, step, wrote: permutes ? [] : wroteOf(doc, frameOfDoc(doc), [...targets(action), ...(step ? targets(step.action) : []), ...made, ...(step?.rules ?? []).map(([s, id]) => ruleId(s, id))], sorted) };
+  const recoded = step?.action?.t === "settings" ? step.restore.map(([s, r, c]) => (r === null ? `${colId(s, c)}#fmt` : cellId(s, r, c))) : [];
+  return { v: 1, t: "revert", of: null, step, wrote: permutes ? [] : wroteOf(doc, frameOfDoc(doc), [...targets(action), ...(step ? targets(step.action) : []), ...made, ...recoded, ...(step?.rules ?? []).map(([s, id]) => ruleId(s, id))], sorted) };
 }
 
 function apply(doc, action) {

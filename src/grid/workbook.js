@@ -24,6 +24,7 @@ import { bind, cornersUnordered, frameFrom, fromIds, idForm, idsOf, lossy, moveA
 import { COLOR, MAX_BOX_COL, sameRule } from "./codec/rules.js";
 import { colIndex, colName } from "./a1.js";
 import { cleanSettings, settingsProblem } from "./settings.js";
+import { localeOf, timeCodes } from "./locales.js";
 
 const STRUCTURAL = new Set(["insertRows", "deleteRows", "changeRows", "insertCols", "deleteCols", "changeCols"]);
 const TAB = new Set(["insertSheet", "deleteSheet", "renameSheet", "moveSheet"]);
@@ -216,7 +217,7 @@ export function applyWorkbook(wb, step, { derive = defaultDerive, engine = null 
   const ruleFrame = rulesBefore !== null && (TAB.has(action.t) || resizes(action)) ? frameOf(wb) : null;
   let out;
   try {
-    out = action.t === "sort" ? applySort(run, action, restore) : action.t === "move" ? applyMove(run, action, restore) : action.t === "changeSheet" ? applyChangeSheet(run, action) : action.t === "settings" ? applySettings(run, action) : TAB.has(action.t) ? applyTab(run, action, restore) : applySheet(run, action, restore);
+    out = action.t === "sort" ? applySort(run, action, restore) : action.t === "move" ? applyMove(run, action, restore) : action.t === "changeSheet" ? applyChangeSheet(run, action) : action.t === "settings" ? applySettings(run, action, inverseStep ? restore : null) : TAB.has(action.t) ? applyTab(run, action, restore) : applySheet(run, action, restore);
     if (out.out === "applied" && rulesBefore !== null && action.t !== "rules") settleRules(run, action, ruleRestore, rulesBefore, ruleFrame, out.inverse);
   } catch (err) {
     takeBack(run);
@@ -522,8 +523,13 @@ function applyChangeSheet(run, action) {
   return { out: "applied", inverse: { action: { v: 1, t: "changeSheet", sheet: tab.id, ...was }, restore: [] }, changed: run.changed };
 }
 
-// The workbook's settings. The inverse sets each named setting back, null for its default.
-function applySettings(run, action) {
+// The workbook's settings. The inverse sets each named setting back, null for its default. A region
+// change gives each cell and column format that is one of the old region's date and time codes the
+// new region's code in the same place, as Sheets redraws its default date formats on a locale
+// change, and draws every cell again; a code a person chose stays. The inverse's restore list holds
+// each code the step replaced, [sheet, row, col, fmt] with row null for a column's format, and an
+// inverse puts those codes back exactly instead of recoding.
+function applySettings(run, action, restore) {
   const bad = settingsProblem(action);
   if (bad !== null) return refusal("bad_action", bad);
   const { wb } = run;
@@ -537,33 +543,78 @@ function applySettings(run, action) {
   }
   const clean = cleanSettings(next);
   wb.setSettings(clean);
-  run.undo = () => wb.setSettings(was);
+  const colsBefore = [];
+  run.undo = () => {
+    for (const { tab, c, fmt } of colsBefore.reverse()) tab.backing.putCol(c, { fmt });
+    wb.setSettings(was);
+  };
   for (const key of Object.keys(action.set)) if (was[key] !== clean[key]) run.changed.settings.push(key);
-  if (run.changed.settings.includes("locale")) redrawAll(run, regionDerive(run.base, clean));
-  return { out: "applied", inverse: { action: { v: 1, t: "settings", set: back }, restore: [] }, changed: run.changed };
+  const replaced = [];
+  if (run.changed.settings.includes("locale")) {
+    const recode = restore === null ? presetRecode(was.locale, clean.locale) : restoredRecode(restore);
+    const recorded = (sheet, row, col, fmt) => {
+      const to = recode(sheet, row, col, fmt);
+      if (to !== fmt) replaced.push([sheet, row, col, fmt ?? null]);
+      return to;
+    };
+    redrawAll(run, regionDerive(run.base, clean), recorded, colsBefore);
+  }
+  return { out: "applied", inverse: { action: { v: 1, t: "settings", set: back }, restore: replaced }, changed: run.changed };
 }
 
-// A new region draws again every shown cell whose text it changes. No value changes, only the text
-// beside it, so each cell is heard as changed with the same content before and after; a cell whose
-// text stays is left as it is.
-function redrawAll(run, derive) {
+// Each of the old region's date and time codes as the new region's code in the same place.
+function presetRecode(from, to) {
+  const next = timeCodes(localeOf(to ?? ""));
+  const map = new Map(timeCodes(localeOf(from ?? "")).map((code, i) => [code, next[i]]));
+  return (sheet, row, col, fmt) => map.get(fmt) ?? fmt;
+}
+
+// The codes an inverse puts back: each named cell's and column's code as it was, undefined for none.
+function restoredRecode(restore) {
+  const key = (sheet, row, col) => `${sheet}\u0000${row ?? ""}\u0000${col}`;
+  const map = new Map(restore.map(([sheet, row, col, fmt]) => [key(sheet, row, col), fmt ?? undefined]));
+  return (sheet, row, col, fmt) => {
+    const at = key(sheet, row, col);
+    return map.has(at) ? map.get(at) : fmt;
+  };
+}
+
+const withFmt = (cell, fmt) => {
+  const next = { ...cell };
+  if (fmt === undefined) delete next.fmt;
+  else next.fmt = fmt;
+  return next;
+};
+
+// A new region draws again every shown cell whose text it changes, under the code `recode(sheet,
+// row, col, fmt)` gives each cell's and column's format (row null for a column). No value changes,
+// only the text and format beside it, so each cell is heard as changed with the same content before
+// and after; a cell whose text and format stay is left as it is. `colsBefore` collects each
+// column's old code, for a failed step to put back.
+function redrawAll(run, derive, recode, colsBefore) {
   for (const tab of run.wb.sheets()) {
     const b = tab.backing;
-    if (derive.plain === true) {
-      b.setStale(true);
-      continue;
-    }
+    b.cols().forEach((col, c) => {
+      const fmt = recode(tab.id, null, col.id, col.fmt);
+      if (fmt === col.fmt) return;
+      colsBefore.push({ tab, c, fmt: col.fmt });
+      b.putCol(c, { fmt });
+      run.changed.cols.push({ sheet: tab.id, col: col.id, kind: "fmt" });
+    });
     const cols = b.cols();
     b.rows().forEach((row, r) => {
       row.cells.forEach((cell, c) => {
         if (!cell || cell.hidden === true) return;
-        const next = redrawn(cell, effectiveFmt(cell, cols[c]), derive);
-        if (next === cell || next.text === cell.text) return;
+        const fmt = recode(tab.id, row.id, cols[c].id, cell.fmt);
+        const held = fmt === cell.fmt ? cell : withFmt(cell, fmt);
+        const next = derive.plain === true ? held : redrawn(held, effectiveFmt(held, cols[c]), derive);
+        if (next === cell || (held === cell && next.text === cell.text)) return;
         b.putCell(r, c, next);
         run.journal.push({ sheet: tab.id, row: row.id, col: cols[c].id, old: cell });
         run.changed.cells.push({ sheet: tab.id, row: row.id, col: cols[c].id, before: contentOf(cell), after: contentOf(next) });
       });
     });
+    if (derive.plain === true) b.setStale(true);
   }
 }
 

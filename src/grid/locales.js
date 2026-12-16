@@ -45,6 +45,10 @@ for (const locale of [EN_US, ...Object.values(TABLE)]) {
   Object.freeze(locale);
 }
 
+// The codes a region gives a typed or preset date, date with a time, date with a time to the second,
+// time, and time to the second, in that order: what a region change gives the new region's codes.
+export const timeCodes = (locale) => [locale.codes.date, locale.codes.datetime, `${locale.codes.date} h:mm:ss`, locale.codes.time, locale.codes.timeSeconds];
+
 const shown = new WeakMap();
 
 // What a region shows numbers with, as `formatValue` takes it: its group and decimal marks and

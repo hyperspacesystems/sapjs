@@ -13,6 +13,8 @@ import { systemNow, systemRandom } from "./clock.js";
 import { cellValue, shown, typed } from "../codec/value.js";
 import { derive as defaultDerive, effectiveFmt, regionDerive, waitsForFormatter } from "../content.js";
 import { localeOf } from "../locales.js";
+import { parseInput } from "../input.js";
+import { neutralInput } from "../locale-text.js";
 import { fmtKind, isBuiltin, onFormattersChanged } from "../format.js";
 import { frameOf } from "../workbook.js";
 import { compiler } from "./compile.js";
@@ -22,8 +24,18 @@ import { ERRORS, error, isError, isRange, sameValue, single } from "./values.js"
 const keyOf = (sheet, row, col) => `${sheet}\u0000${row}\u0000${col}`;
 const RESULT_FIELDS = ["f", "text", "v", "n", "t"];
 // The functions whose result depends on the file's region: they draw or read text in it.
-const REGIONAL = ["TEXT", "VALUE", "DATEVALUE"];
+const REGIONAL = ["TEXT", "VALUE", "DATEVALUE", "HOUR", "MINUTE", "SECOND", "TIMEVALUE"];
 const PLACE = /\b(?:ROW|COLUMN)\s*\(/i;
+
+// The serial a text names when a person types it into a cell in this region as a date, a time or
+// both, or null: how HOUR, MINUTE and TIMEVALUE read a text.
+function typedTime(text, region) {
+  const local = neutralInput(text, localeOf(region));
+  if (typeof local !== "string") return null;
+  const read = parseInput(local);
+  const kind = fmtKind(read.fmt);
+  return typeof read.content === "number" && (kind === "date" || kind === "datetime" || kind === "time") ? read.content : null;
+}
 
 // Whether one of the boxes a formula read at run time, [sheet, top, bottom, left, right], holds the
 // cell at (r, c) of a tab; and whether two lists of such boxes are the same.
@@ -751,6 +763,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       now,
       random,
       locale: region,
+      time: (text) => typedTime(text, region),
       spend,
     };
     let value;
