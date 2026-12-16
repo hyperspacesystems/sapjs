@@ -146,3 +146,13 @@ test("areaOf reads a chart source", () => {
   for (const text of ["A0:B1", "A1:XFE1", "A1:B10000000"]) expect([text, areaOf(text)]).toEqual([text, null]);
   expect(areaOf(undefined)).toBeNull();
 });
+
+test("an empty argument is blank", () => {
+  const iferror = parse("IFERROR(1/0,)");
+  expect(iferror.error).toBeUndefined();
+  expect(iferror.ast.args[1].type).toBe("blank");
+  expect(parse("SUM(1,,2)").ast.args.map((arg) => arg.type)).toEqual(["num", "blank", "num"]);
+  expect(parse("SUM()").ast.args).toEqual([]);
+  expect(parse("SUM(1").error).toBeDefined();
+  expect(parse(",1").error).toBeDefined();
+});

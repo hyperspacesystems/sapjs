@@ -90,3 +90,19 @@ test("a full computation after every step finds the results the engine holds", (
   }
   expect(faults).toEqual([]);
 }, 60000);
+
+test("an empty argument in a cell formula is blank", () => {
+  const root = document.createElement("main");
+  const html = tableHtml(
+    sheetOf("s1", 4, 1, {
+      "0,0": { text: "", f: "=IFERROR(1/0,)" },
+      "1,0": { text: "", f: "=SUM(1,,2)" },
+      "2,0": { text: "", f: "=IF(1>5,,\"x\")" },
+      "3,0": { text: "", f: "=IF(1<5,,\"x\")" },
+    }),
+  ).replace("<table grid>", "<table grid stale>");
+  root.innerHTML = `<section item data-id="s1" data-pos="A"><h2 bind="name">Sheet</h2>${html}</section>`;
+  document.body.replaceChildren(root);
+  createSheets(root, { write: (fn) => fn() });
+  expect([0, 1, 2, 3].map((r) => textAt(root, "s1", r, 0))).toEqual(["", "3", "x", ""]);
+});

@@ -62,6 +62,8 @@ function expression(node, places) {
         return fn === null ? missing : fn.run(args.map((arg) => arg(ctx)), ctx);
       };
     }
+    case "blank":
+      return () => null;
     default: {
       const broken = error("#ERROR!");
       return () => broken;

@@ -354,7 +354,10 @@ function parsePrefix(state) {
         return { type: "call", name: token.value, args, span: [token.start, close.end] };
       }
       for (;;) {
-        args.push(parseExpr(state, 0));
+        // An empty argument, as in IFERROR(A1/B1,) or SUM(1,,2), is blank.
+        const here = peek(state);
+        const empty = here && here.type === "punct" && (here.value === "," || here.value === ")");
+        args.push(empty ? { type: "blank", span: [here.start, here.start] } : parseExpr(state, 0));
         const separator = next(state);
         if (!separator || separator.type !== "punct") fail(state, separator);
         if (separator.value === ")") {
