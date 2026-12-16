@@ -1,9 +1,11 @@
-// The extended functions: statistics and finance a sheet loads when it needs them. Each reads its
+// The extended functions: statistics, finance and everyday text and time functions (everyday.js) a
+// sheet loads when it needs them. Each reads its
 // arguments with the core's rules (args.js), so blanks, text and errors in a range count as they do
 // in SUM and AVERAGE: in a range only numbers count and an error stops the walk, and a value written
 // into the call is read as a number.
 
 import { clean, eachNumber, fixed, numberArgs, numbers } from "./args.js";
+import { EVERYDAY } from "./everyday.js";
 import { asRange, error, finite, isError } from "./values.js";
 
 const sum = (list) => list.reduce((a, b) => a + b, 0);
@@ -280,4 +282,5 @@ export const PACK = [
   ["NPV", NPV],
   ["IRR", IRR],
   ["RATE", RATE],
+  ...EVERYDAY,
 ];

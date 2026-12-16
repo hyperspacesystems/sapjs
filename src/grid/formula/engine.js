@@ -11,18 +11,34 @@
 import { SUBTOTAL_NAMES, isAddedFunction, lookupFunction, onFunctionsAdded } from "./functions.js";
 import { systemNow, systemRandom } from "./clock.js";
 import { cellValue, shown, typed } from "../codec/value.js";
-import { derive as defaultDerive, effectiveFmt, waitsForFormatter } from "../content.js";
+import { derive as defaultDerive, effectiveFmt, regionDerive, waitsForFormatter } from "../content.js";
+import { localeOf } from "../locales.js";
 import { fmtKind, isBuiltin, onFormattersChanged } from "../format.js";
 import { frameOf } from "../workbook.js";
 import { compiler } from "./compile.js";
 import { bind, cornersUnordered, idsOf } from "./text.js";
-import { ERRORS, error, isError, isRange, single } from "./values.js";
+import { ERRORS, error, isError, isRange, sameValue, single } from "./values.js";
 
 const keyOf = (sheet, row, col) => `${sheet}\u0000${row}\u0000${col}`;
 const RESULT_FIELDS = ["f", "text", "v", "n", "t"];
+// The functions whose result depends on the file's region: they draw or read text in it.
+const REGIONAL = ["TEXT", "VALUE", "DATEVALUE"];
 const PLACE = /\b(?:ROW|COLUMN)\s*\(/i;
 
+// Whether one of the boxes a formula read at run time, [sheet, top, bottom, left, right], holds the
+// cell at (r, c) of a tab; and whether two lists of such boxes are the same.
+const holds = (found, sheet, r, c) => found.some(([s, top, bottom, left, right]) => s === sheet && r >= top && r <= bottom && c >= left && c <= right);
+const sameBoxes = (a, b) => a.length === b.length && a.every((box, k) => box.every((value, m) => value === b[k][m]));
+
 const RESHAPING = new Set(["insert", "delete", "move"]);
+// An array whose cells feed its own size settles within this many passes, or shows #REF! circular.
+const SPILL_PASSES = 10;
+// An array of more cells than this shows #NUM! instead of filling a tab no page could draw.
+export const MAX_ARRAY_CELLS = 200000;
+// The cells the arrays of one recalculation may build together, across the whole workbook: past it
+// an array shows #NUM! with `workbook-size`, so a few short formulas cannot keep a page or a room
+// host busy for minutes.
+export const MAX_RECALC_CELLS = 2000000;
 
 const lettersIndex = (letters) => {
   let n = 0;
@@ -90,6 +106,17 @@ function callsVolatile(parsed) {
   return walk(parsed.ast);
 }
 
+// Whether a parse calls a function that builds its references at run time (OFFSET, INDIRECT).
+function callsDynamic(parsed) {
+  if (parsed === null) return false;
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return false;
+    if (node.type === "call") return lookupFunction(node.name)?.dynamic === true || node.args.some(walk);
+    return [node.arg, node.left, node.right].some(walk);
+  };
+  return walk(parsed.ast);
+}
+
 // The upper-case names a parse calls.
 function callsOf(parsed) {
   const names = new Set();
@@ -106,7 +133,7 @@ function callsOf(parsed) {
   return [...names];
 }
 
-// `quiet(fn)` runs fn as a write that does not mark the document unsaved (David's answer 7): at
+// `quiet(fn)` runs fn as a write that does not mark the file unsaved (David's answer 7): at
 // load, a result that changed only because it reads TODAY, NOW, RAND or RANDBETWEEN is written
 // that way, and saves with the next real edit. It defaults to `write`.
 export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(), quiet = write, now = systemNow, random = systemRandom } = {}) {
@@ -116,15 +143,46 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   const results = new Map();
   const readers = new Map();
   const ranges = new Map();
+  // Formulas whose references are built at run time (OFFSET, INDIRECT): computed again after every
+  // structure change, and when a cell in a box they read when they last ran (`entry.found`) changes.
+  const dynamics = new Set();
   const listeners = new Map();
   let frame = new Map();
   let tabs = new Map();
   let last = 0;
+  // Array results: home key -> { sheet, height, width, matrix, cells: Map(cell key -> [i, j]) },
+  // kept with no cells while the array is blocked; cell key -> home key for each filled cell; the
+  // filled cells given up since the last write.
+  const spills = new Map();
+  const owner = new Map();
+  const freed = new Set();
+  // The homes of arrays a cell in their area blocks.
+  const blocked = new Set();
+  // The cells this recalculation's arrays have built: `spend` takes more, or refuses.
+  let spent = 0;
+  const spend = (cells) => {
+    if (spent + cells > MAX_RECALC_CELLS) return false;
+    spent += cells;
+    return true;
+  };
 
   function look() {
     const list = wb.sheets();
     tabs = new Map(list.map((tab) => [tab.id, tab]));
     frame = frameOf(wb);
+  }
+
+  // The file's region: results are drawn in it and REGIONAL functions read it. True when it changed
+  // since the engine last looked.
+  let region = null;
+  let draw = derive;
+  function regionMoved() {
+    const settings = wb.settings();
+    const next = localeOf(settings.locale ?? "");
+    if (next === region) return false;
+    region = next;
+    draw = regionDerive(derive, settings);
+    return true;
   }
 
   // The value at these indexes of a tab: a formula's result, else the cell's own value; an error
@@ -137,8 +195,14 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       const value = results.get(key) ?? null;
       return isError(value) ? error(value.error) : value;
     }
+    const held = spills.get(owner.get(key));
+    if (held !== undefined) {
+      const [i, j] = held.cells.get(key);
+      const value = held.matrix[i][j];
+      return isError(value) ? error(value.error) : value;
+    }
     const cell = tabs.get(sheet).backing.cell(r, c);
-    return cell === null || cell.hidden === true ? null : cellValue(cell);
+    return cell === null || cell.hidden === true || cell.spill === true ? null : cellValue(cell);
   }
 
   // A range as functions read it: `get(i, j)` past its own size reads on into the tab, as
@@ -154,6 +218,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     const innerWidth = Math.max(0, Math.min(width, f.cols.length - left));
     return {
       isRange: true,
+      sheet,
       height,
       width,
       innerHeight,
@@ -266,6 +331,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   }
 
   function unlink(entry) {
+    dynamics.delete(entry);
     for (const [i, ref] of entry.refs.entries()) {
       if (ref.dead || ref.unbound) continue;
       if (ref.cell && !entry.stretch.has(i)) {
@@ -293,6 +359,9 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     entry.place = PLACE.test(f);
     entry.stretch = stretchesOf(entry.parsed);
     entry.volatile = callsVolatile(entry.parsed);
+    entry.dynamic = callsDynamic(entry.parsed);
+    if (entry.dynamic) dynamics.add(entry);
+    entry.found = [];
     entry.calls = callsOf(entry.parsed);
     // The names whose arrival changes the result: a SUBTOTAL call also reads its codes' functions.
     entry.hears = entry.calls.includes("SUBTOTAL") ? [...entry.calls, ...SUBTOTAL_NAMES] : entry.calls;
@@ -331,9 +400,193 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     unlink(entry);
     formulas.delete(key);
     results.delete(key);
+    release(key, []);
+    spills.delete(key);
+    blocked.delete(key);
   }
 
-  // The formulas that read a changed cell, directly or through other formulas.
+  // The row and column of a formula's own cell in the frame of the moment, or null.
+  function homeAt(key) {
+    const entry = formulas.get(key);
+    const f = entry === undefined ? undefined : frame.get(entry.sheet);
+    const r = f?.rowAt.get(entry.row);
+    const c = f?.colAt.get(entry.col);
+    return r === undefined || c === undefined ? null : [r, c];
+  }
+
+  // Two arrays that want one cell: the one whose home comes first (row, then column) takes it, on
+  // every replica, whatever order they were computed in. Arrays fill only their own tab.
+  function earlier(a, b) {
+    const pa = homeAt(a);
+    const pb = homeAt(b);
+    if (pa === null) return false;
+    if (pb === null) return true;
+    return pa[0] !== pb[0] ? pa[0] < pb[0] : pa[1] < pb[1];
+  }
+
+  // Gives up the cells an array filled, except those in `keep`; `changed` takes the keys whose
+  // value is now another.
+  function release(key, changed, keep = null) {
+    const held = spills.get(key);
+    if (held === undefined) return;
+    for (const cellKey of held.cells.keys()) {
+      if (keep?.has(cellKey) || owner.get(cellKey) !== key) continue;
+      owner.delete(cellKey);
+      freed.add(cellKey);
+      changed.push(cellKey);
+    }
+    held.cells = new Map();
+  }
+
+  // The blocked arrays whose area holds a cell in `keys`: a cell given up, cleared or rewritten may
+  // let them fill.
+  function woken(keys) {
+    const out = [];
+    if (blocked.size === 0) return out;
+    for (const key of keys) {
+      const [sheet, row, col] = key.split("\u0000");
+      const f = frame.get(sheet);
+      const r = f?.rowAt.get(row);
+      const c = f?.colAt.get(col);
+      if (r === undefined || c === undefined) continue;
+      for (const home of blocked) {
+        const held = spills.get(home);
+        const at = home === key || held?.sheet !== sheet ? null : homeAt(home);
+        if (at !== null && r >= at[0] && r < at[0] + held.height && c >= at[1] && c < at[1] + held.width) out.push(home);
+      }
+    }
+    return out;
+  }
+
+  // A result of more than one cell takes the cells below and right of its own: each must be on the
+  // tab, hold nothing typed, no formula and no merge, and belong to no array whose home comes first.
+  // A blocked array keeps its size, so a change in the cells it wants computes it again, and shows
+  // #REF! with `spill-blocked` and the cell in the way, or `spill-edge` and how many rows and
+  // columns the tab lacks. Returns the home cell's own result.
+  function claim(entry, value, changed) {
+    blocked.delete(entry.key);
+    if (value === null || typeof value !== "object" || value.matrix === undefined) {
+      release(entry.key, changed);
+      spills.delete(entry.key);
+      return value;
+    }
+    const { matrix } = value;
+    const height = matrix.length;
+    const width = matrix[0].length;
+    const f = frame.get(entry.sheet);
+    const tab = tabs.get(entry.sheet);
+    const [top, left] = homeAt(entry.key);
+    const old = spills.get(entry.key);
+    const held = { sheet: entry.sheet, height, width, matrix, cells: old?.cells ?? new Map() };
+    spills.set(entry.key, held);
+    const lack = { rows: Math.max(0, top + height - f.rows.length), cols: Math.max(0, left + width - f.cols.length) };
+    if (lack.rows > 0 || lack.cols > 0) {
+      release(entry.key, changed);
+      return { ...error("#REF!", "spill-edge"), ...lack };
+    }
+    const cells = new Map();
+    const evict = new Set();
+    for (let i = 0; i < height; i++) {
+      for (let j = 0; j < width; j++) {
+        if (i === 0 && j === 0) continue;
+        const row = f.rows[top + i];
+        const col = f.cols[left + j];
+        const key = keyOf(entry.sheet, row, col);
+        const cell = tab.backing.cell(top + i, left + j);
+        const typed = formulas.has(key) || (cell !== null && (cell.hidden === true || cell.colspan !== undefined || cell.rowspan !== undefined || (cell.spill !== true && (cell.f !== undefined || (cell.text ?? "") !== ""))));
+        const other = owner.get(key);
+        if (typed || (other !== undefined && other !== entry.key && !earlier(entry.key, other))) {
+          release(entry.key, changed);
+          blocked.add(entry.key);
+          return { ...error("#REF!", "spill-blocked"), at: { row, col } };
+        }
+        if (other !== undefined && other !== entry.key) evict.add(other);
+        cells.set(key, [i, j]);
+      }
+    }
+    for (const other of evict) {
+      release(other, changed);
+      changed.push(other);
+    }
+    const before = new Map([...held.cells].map(([key, [i, j]]) => [key, old.matrix[i]?.[j] ?? null]));
+    release(entry.key, changed, cells);
+    for (const [key, [i, j]] of cells) {
+      if (owner.get(key) !== entry.key || !before.has(key) || !sameValue(before.get(key), matrix[i][j])) changed.push(key);
+      owner.set(key, entry.key);
+      freed.delete(key);
+    }
+    held.cells = cells;
+    return matrix[0][0];
+  }
+
+  // The stored parts of a filled cell: its value under its own format, else its home's, else its
+  // column's, marked `spill`, with its own format and style kept.
+  function filledParts(cell, column, homeCell, value) {
+    const fmt = cell?.fmt ?? homeCell?.fmt ?? column?.fmt ?? null;
+    const parts = derive(isError(value) ? value.error : value, fmt) ?? { text: "" };
+    const next = { ...parts, spill: true };
+    for (const key of ["fmt", "style"]) if (cell?.[key] !== undefined) next[key] = cell[key];
+    return next;
+  }
+
+  // Writes the filled cells of the arrays computed now and clears the filled cells given up.
+  // Returns those cells.
+  function storeSpills(homes) {
+    const written = [];
+    const writes = [];
+    const at = (key) => {
+      const [sheet, row, col] = key.split("\u0000");
+      const tab = tabs.get(sheet);
+      const r = tab === undefined ? -1 : tab.backing.rowIndex(row);
+      const c = tab === undefined ? -1 : tab.backing.colIndex(col);
+      return { sheet, row, col, tab, r, c };
+    };
+    for (const home of homes) {
+      const held = spills.get(home);
+      if (held === undefined || held.cells.size === 0) continue;
+      const h = at(home);
+      const homeCell = h.r < 0 || h.c < 0 ? null : h.tab.backing.cell(h.r, h.c);
+      for (const [key, [i, j]] of held.cells) {
+        const { sheet, row, col, tab, r, c } = at(key);
+        if (r < 0 || c < 0) continue;
+        const cell = tab.backing.cell(r, c);
+        const next = filledParts(cell, tab.backing.cols()[c], homeCell, held.matrix[i][j]);
+        if (cell !== null && cell.spill === true && ["text", "v", "n", "t"].every((field) => cell[field] === next[field])) continue;
+        writes.push([tab.backing, r, c, next]);
+        written.push({ sheet, row, col });
+      }
+    }
+    for (const key of freed) {
+      if (owner.has(key)) continue;
+      const { sheet, row, col, tab, r, c } = at(key);
+      const cell = r < 0 || c < 0 ? null : tab.backing.cell(r, c);
+      if (cell === null || cell.spill !== true) continue;
+      const kept = Object.fromEntries(["fmt", "style"].filter((field) => cell[field] !== undefined).map((field) => [field, cell[field]]));
+      writes.push([tab.backing, r, c, Object.keys(kept).length > 0 ? { text: "", ...kept } : null]);
+      written.push({ sheet, row, col });
+    }
+    freed.clear();
+    if (writes.length > 0) write(() => writes.forEach(([backing, r, c, next]) => backing.putCell(r, c, next)));
+    return written;
+  }
+
+  // The dynamic formulas by the blocks of 64 rows their boxes cover: "sheet, block" -> entries.
+  function foundIndex() {
+    const index = new Map();
+    for (const entry of dynamics) {
+      for (const [sheet, top, bottom] of entry.found) {
+        for (let block = top >> 6; block <= bottom >> 6; block++) {
+          const key = `${sheet}\u0000${block}`;
+          if (!index.has(key)) index.set(key, new Set());
+          index.get(key).add(entry);
+        }
+      }
+    }
+    return index;
+  }
+
+  // The formulas that read a changed cell, directly or through other formulas; OFFSET and INDIRECT
+  // by the boxes they read when they last ran.
   function dirtyFrom(seeds) {
     const boxes = new Map();
     const itemBox = (item) => {
@@ -346,6 +599,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     const dirty = new Set();
     const seen = new Set();
     const queue = [...seeds];
+    let found = null;
     const take = (entry) => {
       if (dirty.has(entry)) return;
       dirty.add(entry);
@@ -359,16 +613,17 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       if (own !== undefined) take(own);
       for (const entry of readers.get(key) ?? []) take(entry);
       const [sheet, row, col] = key.split("\u0000");
-      const list = ranges.get(sheet);
       const f = frame.get(sheet);
-      if (list === undefined || f === undefined) continue;
-      const r = f.rowAt.get(row);
-      const c = f.colAt.get(col);
+      const r = f?.rowAt.get(row);
+      const c = f?.colAt.get(col);
       if (r === undefined || c === undefined) continue;
-      for (const item of list) {
+      for (const item of ranges.get(sheet) ?? []) {
         const box = itemBox(item);
         if (box !== null && r >= box[0] && r <= box[1] && c >= box[2] && c <= box[3]) take(item.entry);
       }
+      if (dynamics.size === 0) continue;
+      found ??= foundIndex();
+      for (const entry of found.get(`${sheet}\u0000${r >> 6}`) ?? []) if (holds(entry.found, sheet, r, c)) take(entry);
     }
     return dirty;
   }
@@ -385,9 +640,13 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       return [f.rowAt.get(entry.row), f.colAt.get(entry.col)];
     });
     const bySheet = new Map();
+    const byRow = new Map();
     list.forEach((entry, i) => {
       if (!bySheet.has(entry.sheet)) bySheet.set(entry.sheet, []);
       bySheet.get(entry.sheet).push(i);
+      const row = `${entry.sheet}\u0000${where[i][0]}`;
+      if (!byRow.has(row)) byRow.set(row, []);
+      byRow.get(row).push(i);
     });
     const reads = list.map(() => []);
     const self = new Set();
@@ -411,6 +670,14 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
           if (r >= box[0] && r <= box[1] && c >= box[2] && c <= box[3]) edge(i, j);
         }
       });
+      for (const [sheet, top, bottom, left, right] of entry.found) {
+        const all = bySheet.get(sheet) ?? [];
+        const near = bottom - top < all.length ? Array.from({ length: bottom - top + 1 }, (_, k) => byRow.get(`${sheet}\u0000${top + k}`) ?? []).flat() : all;
+        for (const j of near) {
+          const [r, c] = where[j];
+          if (r >= top && r <= bottom && c >= left && c <= right) edge(i, j);
+        }
+      }
     });
     const index = new Int32Array(list.length).fill(-1);
     const low = new Int32Array(list.length);
@@ -459,19 +726,51 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   function evaluate(entry) {
     if (entry.run === null) return error("#ERROR!");
     const f = frame.get(entry.sheet);
+    const found = [];
     const ctx = {
       home: { row: f.rowAt.get(entry.row), col: f.colAt.get(entry.col) },
       read: (i, whole) => read(entry, i, whole),
       area: (i) => area(entry, i),
+      sheet: entry.sheet,
+      // The cells at these places of a tab as a range, or #REF! past its edge.
+      cells(sheet, top, left, height, width) {
+        const at = frame.get(sheet);
+        if (at === undefined || top < 0 || left < 0 || height < 1 || width < 1 || top + height > at.rows.length || left + width > at.cols.length) return error("#REF!");
+        found.push([sheet, top, top + height - 1, left, left + width - 1]);
+        return rangeView(sheet, [top, top + height - 1], [left, left + width - 1]);
+      },
+      sheetNamed(name) {
+        const low = name.toLowerCase();
+        for (const tab of tabs.values()) if (tab.name.toLowerCase() === low) return tab.id;
+        return null;
+      },
+      formulaAt(sheet, r, c) {
+        const at = frame.get(sheet);
+        return at !== undefined && r >= 0 && c >= 0 && r < at.rows.length && c < at.cols.length && formulas.has(keyOf(sheet, at.rows[r], at.cols[c]));
+      },
       now,
       random,
+      locale: region,
+      spend,
     };
     let value;
     try {
-      value = single(entry.run(ctx));
+      value = entry.run(ctx);
+      if (isRange(value) && (value.height > 1 || value.width > 1)) {
+        if (value.height * value.width > MAX_ARRAY_CELLS) return error("#NUM!", "array-size");
+        if (!spend(value.height * value.width)) return error("#NUM!", "workbook-size");
+        const one = (i, j) => {
+          const cell = single(value.get(i, j));
+          return cell === undefined || isRange(cell) ? null : typeof cell === "number" && !Number.isFinite(cell) ? error("#NUM!") : cell;
+        };
+        return { matrix: Array.from({ length: value.height }, (_, i) => Array.from({ length: value.width }, (_, j) => one(i, j))) };
+      }
+      value = single(value);
     } catch (err) {
       if (err instanceof RangeError) return error("#NUM!");
       throw err;
+    } finally {
+      entry.found = found;
     }
     if (value === undefined || isRange(value)) return value === undefined ? null : error("#VALUE!");
     if (typeof value === "number" && !Number.isFinite(value)) return error("#NUM!");
@@ -481,7 +780,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   // The cell's stored parts for a result, the cell's format fields kept.
   function partsOf(cell, column, value) {
     const shownValue = isError(value) ? value.error : value;
-    const next = { ...derive({ f: cell.f }, effectiveFmt(cell, column), shownValue) };
+    const next = { ...draw({ f: cell.f }, effectiveFmt(cell, column), shownValue) };
     for (const key of ["fmt", "colspan", "rowspan", "style"]) if (cell[key] !== undefined) next[key] = cell[key];
     return next;
   }
@@ -542,15 +841,29 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   }
 
   function recalc(seeds, kept = [], own = null) {
-    const done = [];
-    for (const { entries, cycle } of ordered(dirtyFrom(seeds))) {
-      for (const entry of entries) {
-        results.set(entry.key, cycle ? error("#REF!", "circular") : loading ? loaded(entry) : evaluate(entry));
-        done.push(entry);
+    const done = new Set();
+    spent = 0;
+    let queue = [...seeds, ...freed];
+    for (let pass = 0; pass < SPILL_PASSES && queue.length > 0; pass++) {
+      const changed = [];
+      const final = pass === SPILL_PASSES - 1;
+      for (const { entries, cycle } of ordered(dirtyFrom([...queue, ...woken(queue)]))) {
+        for (const entry of entries) {
+          const before = entry.found;
+          if (cycle && entry.dynamic && !final) evaluate(entry);
+          const value = cycle || final ? error("#REF!", "circular") : loading ? loaded(entry) : evaluate(entry);
+          results.set(entry.key, claim(entry, value, changed));
+          // OFFSET or INDIRECT that read other cells than the order knew may have run before a
+          // formula it reads, or be in a cycle no more: another pass orders it by what it reads now.
+          if (!sameBoxes(before, entry.found)) changed.push(entry.key);
+          done.add(entry);
+        }
       }
+      queue = changed;
     }
-    last = done.length;
-    return store([...done, ...kept], own);
+    last = done.size;
+    const written = store([...done, ...kept.filter((entry) => !done.has(entry))], own);
+    return [...written, ...storeSpills([...done].map((entry) => entry.key))];
   }
 
   function scanTab(tab, seeds) {
@@ -588,9 +901,20 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     results.clear();
     readers.clear();
     ranges.clear();
+    spills.clear();
+    owner.clear();
+    freed.clear();
+    blocked.clear();
     look();
+    for (const tab of tabs.values()) {
+      const cols = tab.backing.cols();
+      tab.backing.rows().forEach((row, r) => cols.forEach((col, c) => {
+        if (tab.backing.cell(r, c)?.spill === true) freed.add(keyOf(tab.id, row.id, col.id));
+      }));
+    }
     const seeds = [];
     for (const tab of tabs.values()) scanTab(tab, seeds);
+    regionMoved();
     // A result that changed only because of TODAY or RAND, or because a function added after the
     // file was saved computes it now, is written quietly.
     hushed = dirtyFrom([...formulas.values()].filter((entry) => entry.volatile || entry.hears.some(isAddedFunction)).map((entry) => entry.key));
@@ -710,11 +1034,18 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
         }
       }
     }
+    if (regionMoved()) for (const entry of formulas.values()) if (entry.calls.some((name) => REGIONAL.includes(name))) seeds.push(entry.key);
+    if (reframed) for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
+    if (reframed) for (const entry of dynamics) seeds.push(entry.key);
     for (const { sheet, row, col } of changed.cells) {
       const tab = tabs.get(sheet);
       const key = keyOf(sheet, row, col);
       const r = tab?.backing.rowIndex(row) ?? -1;
       const c = tab?.backing.colIndex(col) ?? -1;
+      // A filled cell written over computes its array again; a blocked array whose area holds the
+      // cell wakes in `recalc`.
+      if (owner.has(key)) seeds.push(owner.get(key));
+      owner.delete(key);
       const cell = r < 0 || c < 0 ? null : tab.backing.cell(r, c);
       if (cell !== null && cell.hidden !== true && cell.f !== undefined) {
         const old = formulas.get(key);
@@ -790,6 +1121,29 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     on,
     // A formula cell's result (an error as `{ error }`), or undefined for a cell with no formula.
     result: resultOf,
+    // The array a cell belongs to, as its home cell's ids and the array's size, or null: a filled
+    // cell, or a home whose array fills cells now.
+    // The array a cell is the home of (filled or blocked) or a filled cell of, or null.
+    spillAt(sheet, row, col) {
+      const key = keyOf(sheet, row, col);
+      const home = spills.has(key) ? key : owner.get(key);
+      const held = home === undefined ? undefined : spills.get(home);
+      if (held === undefined) return null;
+      const entry = formulas.get(home);
+      return { home: { row: entry.row, col: entry.col }, height: held.height, width: held.width };
+    },
+    // The arrays that need more rows or columns than their tab has: [{ sheet, rows, cols }], the
+    // most any array on the tab lacks.
+    edges() {
+      const out = new Map();
+      for (const [key, held] of spills) {
+        const value = results.get(key);
+        if (value?.reason !== "spill-edge") continue;
+        const was = out.get(held.sheet) ?? { sheet: held.sheet, rows: 0, cols: 0 };
+        out.set(held.sheet, { sheet: held.sheet, rows: Math.max(was.rows, value.rows), cols: Math.max(was.cols, value.cols) });
+      }
+      return [...out.values()];
+    },
     // Keys of formulas that call a function not loaded yet, or depend on one.
     unresolved() {
       const seeds = [...formulas.values()].filter(pending).map((entry) => entry.key);

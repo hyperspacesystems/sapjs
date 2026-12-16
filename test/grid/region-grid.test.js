@@ -1,0 +1,105 @@
+import { tableHtml } from "../../src/grid/codec/write.js";
+import { createGrid, createSheets } from "../../src/grid/grid.js";
+import { regionFor } from "../../src/grid/settings.js";
+
+global.__SAP_KEEP_CONSOLE__ = true;
+
+const sheet = () => ({
+  cols: [{ id: "c1", pos: "A" }, { id: "c2", pos: "B" }],
+  rows: ["A", "B", "C", "D"].map((pos, r) => ({ id: `r${r + 1}`, pos, cells: r === 0 ? [{ text: "1234.5", n: true }, { f: "=A1*2", text: "2469", n: true }] : [] })),
+});
+const SETTINGS = (tag) => (tag ? `<script type="application/json" sheet-settings="">{"locale":"${tag}"}</script>` : "");
+function page(tag, { stale = false } = {}) {
+  const root = document.createElement("main");
+  const html = tableHtml(sheet());
+  root.innerHTML = `<section item data-id="s1" data-pos="A"><h2 bind="name">Budget</h2>${stale ? html.replace("<table grid>", "<table grid stale>") : html}</section>${SETTINGS(tag)}`;
+  document.body.replaceChildren(root);
+  const sheets = createSheets(root, { write: (fn) => fn(), today: () => 46000 });
+  return { root, grid: sheets.grid(root.querySelector("table")) };
+}
+
+// Guards (design 3.12): on a page, the file's region decides how typing reads and how cells show.
+// Bug: the Grid types and draws in United States marks whatever the file's region, so 14.3.2026
+// is text in a German file and 1.234,5 is refused.
+test("a German file reads and shows German numbers, dates and money", () => {
+  const { grid } = page("de");
+  expect(grid.region().tag).toBe("de");
+  expect(grid.region().codes.date).toBe("d.m.yyyy");
+  grid.set("A2", "14.3.2026");
+  grid.set("A3", "1.234,5");
+  grid.set("A4", "5,00 €");
+  expect([grid.get("A2"), grid.cell("A2").fmt, grid.cell("A2").text]).toEqual([46095, "d.m.yyyy", "14.3.2026"]);
+  expect([grid.get("A3"), grid.cell("A3").text, grid.input("A3")]).toEqual([1234.5, "1.234,5", "1234,5"]);
+  expect([grid.get("A4"), grid.cell("A4").fmt, grid.cell("A4").text]).toEqual([5, "€#,##0.00", "5,00 €"]);
+  expect(grid.cell("A1").text).toBe("1234.5");
+  expect(grid.cell("B1").text).toBe("2469");
+});
+
+// Guards: a date formula in a day-first file shows its result day first, as a typed date does.
+// Bug: =DATE(2026,3,4) and =NOW() bring the United States codes, so a British file shows 4 March
+// as 3/4/2026 beside a typed 4 March that shows 4/3/2026.
+test("a date formula shows its result in the file's date order", () => {
+  const { grid } = page("en-GB");
+  grid.set("A2", "=DATE(2026,3,4)");
+  grid.set("A3", "=NOW()");
+  grid.set("A4", "=A2+1");
+  expect([grid.cell("A2").fmt, grid.cell("A2").text, grid.cell("A3").fmt, grid.cell("A4").text]).toEqual(["d/m/yyyy", "4/3/2026", "d/m/yyyy h:mm:ss", "5/3/2026"]);
+  const german = page("de").grid;
+  german.set("A2", "=DATUM(2026;3;4)");
+  expect([german.cell("A2").fmt, german.cell("A2").text]).toEqual(["d.m.yyyy", "4.3.2026"]);
+});
+
+// Guards: CSV export and import follow the file's region, and a number in a column with a format
+// exports in that format. Bug: a German file exports "1234.5,2469" and imports 1,5 as text, or a
+// date in a Date column exports as its day number 46095, which imports back as a plain number.
+test("CSV export and import follow the file's region", () => {
+  const { grid } = page("de");
+  expect(grid.toDelimited("A1:B1")).toBe("1234,5;2469");
+  grid.importDelimited("1,5;14.3.2026", "A3");
+  expect([grid.get("A3"), grid.get("B3"), grid.cell("B3").fmt]).toEqual([1.5, 46095, "d.m.yyyy"]);
+  grid.setRange("A4", [[0.125, 46095]]);
+  grid.format("A:A", { fmt: "0.0%" });
+  grid.format("B:B", { fmt: "d.m.yyyy" });
+  expect([grid.cell("A4").fmt, grid.cell("B4").fmt, grid.toDelimited("A4:B4")]).toEqual([null, null, "12,5%;14.3.2026"]);
+  grid.importDelimited(grid.toDelimited("A4:B4"), "A2");
+  expect([grid.get("A2"), grid.get("B2")]).toEqual([0.125, 46095]);
+});
+
+// Guards: setRegion writes the settings block, redraws every cell and is one undoable step. Bug:
+// the region menu changes the block but the cells keep the old marks, or undo leaves them.
+test("setRegion redraws the file and its inverse puts it back", () => {
+  const { root, grid } = page();
+  const event = grid.setRegion("de");
+  expect(root.querySelector("script[sheet-settings]").textContent).toBe('{"locale":"de"}');
+  expect([grid.cell("A1").text, grid.region().tag]).toEqual(["1234,5", "de"]);
+  expect(event.cells.map(({ row, col }) => row + col)).toEqual(["r1c1"]);
+  grid.apply(event.inverse);
+  expect(root.querySelector("script[sheet-settings]")).toBeNull();
+  expect([grid.cell("A1").text, grid.region().tag]).toEqual(["1234.5", "en-US"]);
+  expect(grid.setRegion("en-US")).toBeNull();
+});
+
+// Guards: a host's plain write leaves a German file's tab stale; opening the page draws it in the
+// region. Bug: the stale refresh draws in United States marks.
+test("the stale refresh draws in the file's region", () => {
+  const { grid } = page("de", { stale: true });
+  expect(grid.cell("A1").text).toBe("1234,5");
+});
+
+// Guards: a lone table keeps the S6 contract: the `locale` option types and edits, nothing stored
+// changes. Bug: a lone Grid reads a region it has no file for.
+test("a lone table types in its locale option and stores the neutral form", () => {
+  const holder = document.createElement("div");
+  holder.innerHTML = tableHtml(sheet());
+  const grid = createGrid(holder.firstElementChild, { locale: "de", today: () => 46000 });
+  grid.set("A2", "14.3.2026");
+  expect([grid.get("A2"), grid.cell("A2").fmt, grid.cell("A2").text]).toEqual([46095, "m/d/yyyy", "3/14/2026"]);
+  expect(() => grid.setRegion("de")).toThrow();
+});
+
+// Guards: a new file takes its creator's region only when the browser names one we launch with.
+// Bug: a Swiss or Mexican browser gets Germany or Spain, whose marks differ from theirs.
+test("regionFor names a launch region only for the browser languages that match it", () => {
+  expect(["de", "de-DE", "fr-FR", "en-GB", "en-gb", "pt-BR", "nl-NL", "es-ES", "it", "en-US", "en"].map(regionFor)).toEqual(["de", "de", "fr", "en-GB", "en-GB", "pt-BR", "nl", "es", "it", "en-US", "en-US"]);
+  expect(["de-CH", "es-MX", "pt-PT", "en-IN", "ja", "", null].map(regionFor)).toEqual([null, null, null, null, null, null, null]);
+});

@@ -593,6 +593,7 @@ function normalForm(sheet, derive, repairs) {
       const made = custom ? null : derive(content, fmt, cell.f !== undefined ? value : undefined);
       const own = {};
       if (cell.fmt !== undefined) own.fmt = cell.fmt;
+      if (cell.spill === true) own.spill = true;
       if (cell.colspan !== undefined) own.colspan = cell.colspan;
       if (cell.rowspan !== undefined) own.rowspan = cell.rowspan;
       if (cell.style !== undefined) {

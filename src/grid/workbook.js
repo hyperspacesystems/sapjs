@@ -17,8 +17,8 @@
 
 import { gridModel } from "./codec/read.js";
 import { isKey, keysBetween } from "./codec/order-keys.js";
-import { contentOf, derive as defaultDerive } from "./content.js";
-import { apply, cellExtra, GridRefused, inverseContent } from "./ops.js";
+import { contentOf, derive as defaultDerive, effectiveFmt, redrawn, regionDerive } from "./content.js";
+import { apply, cellExtra, GridRefused, inverseContent, remerges } from "./ops.js";
 import { modelBacking } from "./backing-model.js";
 import { bind, cornersUnordered, frameFrom, fromIds, idForm, idsOf, lossy, moveAnchored, originalSlots, parse, print, restoreSlots, shiftRows, slotsOf, topLeftOf } from "./formula/text.js";
 import { COLOR, MAX_BOX_COL, sameRule } from "./codec/rules.js";
@@ -210,7 +210,7 @@ export function applyWorkbook(wb, step, { derive = defaultDerive, engine = null 
   // Each tab's stale mark before the step: the reducer marks a tab stale on a formula write, and a
   // refused step leaves every tab as it was, the mark too.
   const stale = new Map(wb.sheets().map((tab) => [tab.id, tab.backing.sheet.stale === true]));
-  const run = { wb, derive, computed: engine !== null, stale, journal: [], ruleJournal: [], undo: null, changed: { sheets: [], looks: [], settings: [], cells: [], rows: [], cols: [], table: [], formulas: [], results: [], structure: false, sorted: [] } };
+  const run = { wb, derive: regionDerive(derive, wb.settings()), base: derive, computed: engine !== null, stale, journal: [], ruleJournal: [], undo: null, changed: { sheets: [], looks: [], settings: [], cells: [], rows: [], cols: [], table: [], formulas: [], results: [], structure: false, sorted: [] } };
   // Rules are judged and moved only when a tab has one or the step puts one back.
   const rulesBefore = ruleRestore.length > 0 || wb.sheets().some((tab) => tab.backing.rules().length > 0) ? rulesOf(wb) : null;
   const ruleFrame = rulesBefore !== null && (TAB.has(action.t) || resizes(action)) ? frameOf(wb) : null;
@@ -225,7 +225,7 @@ export function applyWorkbook(wb, step, { derive = defaultDerive, engine = null 
   }
   // The engine computes after the step, outside all or nothing: its writes are results, which a
   // later step or a reload computes again, never content.
-  if (out.out === "applied" && engine !== null) out.changed.results = engine.update(out.changed);
+  if (out.out === "applied" && engine !== null) out.changed.results = engine.update(remerges(action) ? { ...out.changed, structure: true } : out.changed);
   return out;
 }
 
@@ -539,7 +539,32 @@ function applySettings(run, action) {
   wb.setSettings(clean);
   run.undo = () => wb.setSettings(was);
   for (const key of Object.keys(action.set)) if (was[key] !== clean[key]) run.changed.settings.push(key);
+  if (run.changed.settings.includes("locale")) redrawAll(run, regionDerive(run.base, clean));
   return { out: "applied", inverse: { action: { v: 1, t: "settings", set: back }, restore: [] }, changed: run.changed };
+}
+
+// A new region draws again every shown cell whose text it changes. No value changes, only the text
+// beside it, so each cell is heard as changed with the same content before and after; a cell whose
+// text stays is left as it is.
+function redrawAll(run, derive) {
+  for (const tab of run.wb.sheets()) {
+    const b = tab.backing;
+    if (derive.plain === true) {
+      b.setStale(true);
+      continue;
+    }
+    const cols = b.cols();
+    b.rows().forEach((row, r) => {
+      row.cells.forEach((cell, c) => {
+        if (!cell || cell.hidden === true) return;
+        const next = redrawn(cell, effectiveFmt(cell, cols[c]), derive);
+        if (next === cell || next.text === cell.text) return;
+        b.putCell(r, c, next);
+        run.journal.push({ sheet: tab.id, row: row.id, col: cols[c].id, old: cell });
+        run.changed.cells.push({ sheet: tab.id, row: row.id, col: cols[c].id, before: contentOf(cell), after: contentOf(next) });
+      });
+    });
+  }
 }
 
 // What is wrong with a tab action's shape, or null. Both workbooks take only what both read the same

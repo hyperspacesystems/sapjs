@@ -7,12 +7,16 @@ import { MAX_DIGITS, significantDigits, shown } from "./codec/value.js";
 import { fmtKind, formatValue } from "./format.js";
 import { civil, fraction, serial } from "./dates.js";
 
-// an optional minus and an optional $ in either order, then the integer part (plain, or strict
-// groups of three) with an optional decimal part, or a decimal part alone, then an optional %
-const NUMBER = /^(-?\$?|\$-?)((?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*|0)(?:\.[0-9]+)?|\.[0-9]+)(%?)$/;
+// an optional minus, then the integer part (plain, or strict groups of three) with an optional
+// decimal part, or a decimal part alone, then an optional %
+const NUMBER = /^(-?)((?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*|0)(?:\.[0-9]+)?|\.[0-9]+)(%?)$/;
+
+// one of the money marks (CURRENCY_MARKS) right before the number, either side of its minus:
+// "$5", "-£5", "R$-2"
+const MONEY = /^(-?)(R\$|[$£€])(-?)(.*)$/;
 
 // the month names as three letters or in full, any case; "sept" is not one of them
-const MONTH_NAME = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+export const MONTH_NAME = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -60,10 +64,12 @@ function gainPoint(text) {
 
 // { content, fmt? } for a number typed in US English, or null when the text is not one
 function numberContent(text, fmt) {
-  const match = NUMBER.exec(text);
+  const money = MONEY.exec(text);
+  if (money !== null && money[1] !== "" && money[3] !== "") return null;
+  const match = NUMBER.exec(money === null ? text : money[1] + money[3] + money[4]);
   if (!match) return null;
   const [, sign, body, percentMark] = match;
-  const currency = sign.includes("$");
+  const currency = money !== null;
   if (currency && percentMark) return null;
   const point = body.indexOf(".");
   const whole = point < 0 ? body : body.slice(0, point);
@@ -77,7 +83,7 @@ function numberContent(text, fmt) {
   if (!Number.isFinite(number) || (number === 0 && significantDigits(digits) > 0)) return null;
   const content = number === 0 ? 0 : number;
   if (percentMark) return { content, fmt: fraction ? "0.00%" : "0%" };
-  if (currency) return { content, fmt: "$#,##0.00" };
+  if (currency) return { content, fmt: `${money[2]}#,##0.00` };
   if (grouped) return { content, fmt: fraction ? "#,##0." + "0".repeat(fraction.length) : "#,##0" };
   return { content };
 }

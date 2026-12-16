@@ -13,7 +13,7 @@ import { apply } from "../../src/grid/ops.js";
 import { rng } from "../grid-codec/support/rng.js";
 import { agentHiddenText, agentSheet } from "./support/agent-sheet.js";
 import { genList, shapeOf } from "./support/gen-actions.js";
-import { listTables, splitTables } from "./support/laws.js";
+import { listTables, splitTables, withoutFilled } from "./support/laws.js";
 import { sameTree } from "./support/same-tree.js";
 
 global.__SAP_KEEP_CONSOLE__ = true;
@@ -837,8 +837,8 @@ function twins(name, start, { counts, formulas }) {
       if (failure !== null) return failure;
       if (inverses.pop() === undefined) return fail("an inverse applies", inverse, null);
     }
-    const end = unstale(dom.bytes());
-    const first = unstale(tableHtml(start));
+    const end = withoutFilled(unstale(dom.bytes()));
+    const first = withoutFilled(unstale(tableHtml(start)));
     if (end !== first) return fail("the inverses bring the starting bytes back", null, firstDifference(end, first));
     return tree();
   };

@@ -13,6 +13,18 @@ const VALID = { locale: (value) => REGIONS.includes(value) };
 
 const plainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
+// The browser languages a launch region answers for: its own tag, and for the regions named by a
+// language alone, that language and its home country ("de", "de-DE"). A language spoken with other
+// marks elsewhere ("de-CH", "es-MX", "pt-PT") names no region.
+const LANGUAGES = new Map(REGIONS.flatMap((tag) => (tag.includes("-") ? [[tag.toLowerCase(), tag]] : [[tag, tag], [`${tag}-${tag}`, tag]])));
+LANGUAGES.set("en", EN_US.tag);
+
+// The launch region a browser language names ("de-DE" is "de"), or null: a new file's creator's
+// region.
+export function regionFor(language) {
+  return typeof language === "string" ? LANGUAGES.get(language.toLowerCase()) ?? null : null;
+}
+
 // The settings as stored: known keys with valid values other than their default, in key order.
 export function cleanSettings(settings) {
   const out = {};

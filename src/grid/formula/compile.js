@@ -4,9 +4,12 @@
 // and peers.
 
 import { lookupFunction } from "./functions.js";
+import { ELEMENTWISE, LIFTED_ARGS, lifted, liftsOf } from "./lift.js";
 import { applyBinary, error, negate, percent } from "./values.js";
 
-function expression(node, places) {
+// `lift` is true inside ARRAYFORMULA and FILTER's conditions: operators and one-value functions
+// given ranges run element by element there.
+function expression(node, places, lift = false) {
   switch (node.type) {
     case "num":
     case "str":
@@ -24,18 +27,19 @@ function expression(node, places) {
       return (ctx) => ctx.read(at);
     }
     case "unary": {
-      const arg = expression(node.arg, places);
-      return node.op === "-" ? (ctx) => negate(arg(ctx)) : arg;
+      const arg = expression(node.arg, places, lift);
+      if (node.op !== "-") return arg;
+      return lift ? (ctx) => lifted(ctx, [arg(ctx)], ([one]) => negate(one)) : (ctx) => negate(arg(ctx));
     }
     case "postfix": {
-      const arg = expression(node.arg, places);
-      return (ctx) => percent(arg(ctx));
+      const arg = expression(node.arg, places, lift);
+      return lift ? (ctx) => lifted(ctx, [arg(ctx)], ([one]) => percent(one)) : (ctx) => percent(arg(ctx));
     }
     case "binary": {
       const { op } = node;
-      const left = expression(node.left, places);
-      const right = expression(node.right, places);
-      return (ctx) => applyBinary(op, left(ctx), right(ctx));
+      const left = expression(node.left, places, lift);
+      const right = expression(node.right, places, lift);
+      return lift ? (ctx) => lifted(ctx, [left(ctx), right(ctx)], ([a, b]) => applyBinary(op, a, b)) : (ctx) => applyBinary(op, left(ctx), right(ctx));
     }
     case "call": {
       // A core function is found now; any other is looked up each time the formula runs, so a
@@ -43,9 +47,12 @@ function expression(node, places) {
       const core = lookupFunction(node.name);
       const name = node.name;
       const missing = error("#NAME?");
+      const liftArg = LIFTED_ARGS.get(name.toUpperCase());
+      const each = lift ? ELEMENTWISE.get(name.toUpperCase()) : undefined;
+      const lifts = each === undefined ? null : liftsOf(each);
       // A function that reads where its argument is (ROW, COLUMN, ROWS, COLUMNS) gets the area of a
       // reference argument, not its value. Only core functions do.
-      const args = node.args.map((arg) => {
+      const args = node.args.map((arg, k) => {
         if (core?.areas === true && (arg.type === "ref" || arg.type === "range")) {
           const at = places.get(arg);
           return (ctx) => ctx.area(at);
@@ -55,11 +62,14 @@ function expression(node, places) {
           const at = places.get(arg);
           return (ctx) => ctx.read(at, true);
         }
-        return expression(arg, places);
+        return expression(arg, places, lift || liftArg?.(k) === true);
       });
       return (ctx) => {
         const fn = core ?? lookupFunction(name);
-        return fn === null ? missing : fn.run(args.map((arg) => arg(ctx)), ctx);
+        if (fn === null) return missing;
+        const values = args.map((arg) => arg(ctx));
+        const own = lift ? Object.assign(Object.create(ctx), { lifted: true }) : ctx;
+        return lifts === null ? fn.run(values, own) : lifted(ctx, values, (one) => fn.run(one, own), lifts);
       };
     }
     case "blank":

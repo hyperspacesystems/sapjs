@@ -7,11 +7,13 @@
 // S3 holds the first batches: math and totals, conditional totals, logic and information. S4 adds
 // lookup, text, dates, the volatile functions and the rest of the 86.
 
+import { ARRAY_FUNCTIONS } from "./array-functions.js";
 import { DATE_FUNCTIONS } from "./date-functions.js";
 import { LOOKUP_FUNCTIONS } from "./lookup.js";
 import { TEXT_FUNCTIONS } from "./text-functions.js";
+import { refused } from "./lift.js";
 import { clean, eachNumber, fixed, numberArgs, numbers } from "./args.js";
-import { ERRORS, asRange, compare, error, isBlank, wildcard, isError, isRange, single, toBool, toNumber } from "./values.js";
+import { ERRORS, arrayOf, asRange, compare, error, isBlank, wildcard, isError, isRange, single, toBool, toNumber } from "./values.js";
 
 const isArea = (value) => value !== null && typeof value === "object" && value.isArea === true;
 
@@ -120,6 +122,40 @@ const ifs = (target, pairs, average) => {
   return sum.count === 0 ? error("#DIV/0!") : clean(sum.total / sum.count);
 };
 
+// MAXIFS and MINIFS: the largest or smallest number in `target` where every criterion pair holds,
+// or 0 when none does, as Sheets shows.
+function extreme(args, pick) {
+  if (args.length < 3 || args.length % 2 === 0) return error("#N/A");
+  const cells = matching(args.slice(1));
+  if (isError(cells)) return cells;
+  if (isError(args[0])) return args[0];
+  const target = asRange(args[0]);
+  const first = asRange(args[1]);
+  if (target.height !== first.height || target.width !== first.width) return error("#VALUE!");
+  let best = null;
+  for (const [i, j] of cells) {
+    const value = target.get(i, j);
+    if (isError(value)) return value;
+    if (typeof value === "number") best = best === null ? value : pick(best, value);
+  }
+  return best ?? 0;
+}
+
+// A reference in text, as INDIRECT reads it in the neutral (en-US) form: A1 or A1:B2, with a tab
+// name before "!", quoted when it needs quotes. Returns { sheet, top, left, height, width } with
+// 0-based indexes and the tab's name (null for the formula's own tab), or null.
+const A1_TEXT = /^(?:(?:'((?:[^']|'')+)'|([A-Za-z0-9_.]+))!)?\$?([A-Za-z]{1,3})\$?(\d{1,7})(?::\$?([A-Za-z]{1,3})\$?(\d{1,7}))?$/;
+const lettersAt = (letters) => [...letters.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+function referenceText(text) {
+  const match = A1_TEXT.exec(text.trim());
+  if (match === null) return null;
+  const [, quoted, bare, c0, r0, c1 = c0, r1 = r0] = match;
+  const rows = [Number(r0) - 1, Number(r1) - 1];
+  const cols = [lettersAt(c0), lettersAt(c1)];
+  if (rows[0] < 0 || rows[1] < 0) return null;
+  return { sheet: quoted !== undefined ? quoted.replaceAll("''", "'") : bare ?? null, top: Math.min(...rows), left: Math.min(...cols), height: Math.abs(rows[1] - rows[0]) + 1, width: Math.abs(cols[1] - cols[0]) + 1 };
+}
+
 // AND and OR: booleans and numbers count, in a range text and blanks are left out, and a call with
 // nothing to count is #VALUE!; a call with no arguments is #N/A.
 function logical(args, all) {
@@ -149,14 +185,20 @@ function logical(args, all) {
   return seen === 0 ? error("#VALUE!") : result;
 }
 
-const place = (pick) => ({
+const place = (pick, along) => ({
   areas: true,
   run(args, ctx) {
     if (args.length > 1) return error("#N/A");
     if (args.length === 0) return pick({ top: ctx.home.row, left: ctx.home.col, height: 1, width: 1 }) + 1;
     const [area] = args;
     if (isError(area)) return area;
-    return isArea(area) ? pick(area) + 1 : error("#VALUE!");
+    if (!isArea(area)) return error("#VALUE!");
+    const count = ctx.lifted === true ? area[along] : 1;
+    if (count === 1) return pick(area) + 1;
+    const failure = refused(count, ctx);
+    if (failure !== null) return failure;
+    const list = Array.from({ length: count }, (_, k) => pick(area) + 1 + k);
+    return arrayOf(along === "height" ? list.map((n) => [n]) : [list]);
   },
 });
 
@@ -281,9 +323,43 @@ const FUNCTIONS = new Map([
   ["ISTEXT", { run: (args) => (args.length !== 1 ? error("#N/A") : typeof single(args[0]) === "string") }],
   ["ISERROR", { run: (args) => (args.length !== 1 ? error("#N/A") : isError(single(args[0]))) }],
   ["ISNA", { run: (args) => { if (args.length !== 1) return error("#N/A"); const value = single(args[0]); return isError(value) && value.error === "#N/A"; } }],
+  ["ISEVEN", fixed(1, (x) => Math.trunc(x) % 2 === 0, [undefined])],
+  ["ISODD", fixed(1, (x) => Math.abs(Math.trunc(x) % 2) === 1, [undefined])],
   ["NA", { run: (args) => error("#N/A") }],
-  ["ROW", place((area) => area.top)],
-  ["COLUMN", place((area) => area.left)],
+  ["MAXIFS", { run: (args) => extreme(args, Math.max) }],
+  ["MINIFS", { run: (args) => extreme(args, Math.min) }],
+  ["ISFORMULA", { run: (args, ctx) => {
+    if (args.length !== 1) return error("#N/A");
+    const [ref] = args;
+    if (isError(ref)) return ref;
+    return isRange(ref) && typeof ref.sheet === "string" ? ctx.formulaAt(ref.sheet, ref.top, ref.left) : error("#N/A");
+  } }],
+  ["OFFSET", { dynamic: true, run: (args, ctx) => {
+    if (args.length < 3 || args.length > 5) return error("#N/A");
+    const [ref] = args;
+    if (isError(ref)) return ref;
+    if (!isRange(ref) || typeof ref.sheet !== "string") return error("#VALUE!");
+    const list = numberArgs(args.slice(1), 4, [undefined, undefined, ref.height, ref.width]);
+    if (isError(list)) return list;
+    const [rows, cols, height, width] = list.map(Math.trunc);
+    return ctx.cells(ref.sheet, ref.top + rows, ref.left + cols, height, width);
+  } }],
+  ["INDIRECT", { dynamic: true, run: (args, ctx) => {
+    if (args.length < 1 || args.length > 2) return error("#N/A");
+    const text = single(args[0]);
+    if (isError(text)) return text;
+    if (args.length === 2) {
+      const a1 = toBool(single(args[1]));
+      if (isError(a1)) return a1;
+      if (a1 === false) return error("#REF!");
+    }
+    const place = typeof text === "string" ? referenceText(text) : null;
+    if (place === null) return error("#REF!");
+    const sheet = place.sheet === null ? ctx.sheet : ctx.sheetNamed(place.sheet);
+    return sheet === null ? error("#REF!") : ctx.cells(sheet, place.top, place.left, place.height, place.width);
+  } }],
+  ["ROW", place((area) => area.top, "height")],
+  ["COLUMN", place((area) => area.left, "width")],
   ["ROWS", size((area) => area.height)],
   ["COLUMNS", size((area) => area.width)],
   ["RAND", { volatile: true, run: (args, ctx) => (args.length > 0 ? error("#N/A") : ctx.random()) }],
@@ -298,6 +374,7 @@ const FUNCTIONS = new Map([
   ...LOOKUP_FUNCTIONS,
   ...TEXT_FUNCTIONS,
   ...DATE_FUNCTIONS,
+  ...ARRAY_FUNCTIONS,
 ]);
 
 // SUBTOTAL's codes: 1 to 11, and 101 to 111 that in Sheets also skip hidden rows (a sheet here has

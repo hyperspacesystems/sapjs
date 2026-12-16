@@ -1709,19 +1709,32 @@ function digest(doc) {
   return out;
 }
 
-// Calculates every formula in `doc` without a DOM and returns the `extras` function `write` takes.
+// Calculates every formula in `doc` without a DOM and returns the `extras` function `write` takes,
+// with `filled(tabId, rowId)`: the cells an array fills in that row, as `[colId, cell]` pairs.
 // Volatile functions run through `quiet` (David's answer 7). A formula that calls an unloaded
 // function (or reads one) returns undefined so `write` keeps its tab marked `stale` for a browser
 // that loads the extended pack. Disposes the temporary engine before returning.
 export function results(doc, options = {}) {
   const hasFormula = doc.tabs.some((tab) => tab.sheet.rows.some((row) => row.cells.some((cell) => cell && !cell.hidden && cell.f !== undefined)));
   if (!hasFormula) return () => undefined;
-  const wb = modelWorkbook(doc.tabs);
+  const wb = workbookOf(doc);
   const engine = createEngine(wb, { quiet: (fn) => fn(), ...options });
   const computed = new Map();
+  const filled = new Map();
   try {
     engine.load();
     const pending = engine.unresolved();
+    for (const tab of wb.sheets()) {
+      const cols = tab.backing.cols();
+      tab.backing.rows().forEach((row, r) => {
+        const cells = [];
+        cols.forEach((col, c) => {
+          const cell = tab.backing.cell(r, c);
+          if (cell?.spill === true) cells.push([col.id, cell]);
+        });
+        if (cells.length > 0) filled.set(`${tab.id}\u0000${row.id}`, cells);
+      });
+    }
     for (const tab of doc.tabs) {
       const { rows, cols } = tab.sheet;
       for (const row of rows) {
@@ -1740,7 +1753,9 @@ export function results(doc, options = {}) {
   } finally {
     engine.dispose();
   }
-  return (tabId, rowId, colId) => computed.get(`${tabId}\u0000${rowId}\u0000${colId}`);
+  const result = (tabId, rowId, colId) => computed.get(`${tabId}\u0000${rowId}\u0000${colId}`);
+  result.filled = (tabId, rowId) => filled.get(`${tabId}\u0000${rowId}`);
+  return result;
 }
 
 export const sheetCodec = Object.freeze({

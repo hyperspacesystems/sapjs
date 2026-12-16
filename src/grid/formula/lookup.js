@@ -117,8 +117,8 @@ export const LOOKUP_FUNCTIONS = [
     const at = find(values, key, Math.sign(type), true);
     return at === -1 ? error("#N/A") : at + 1;
   } }],
-  // A row or column of 0 picks the whole column or row; v1 has no spilled arrays, so a cell shows
-  // such a pick only when it is one cell, and a function such as SUM takes it whole.
+  // A row or column of 0 picks the whole column or row: a formula shows it as an array, and a
+  // function such as SUM takes it whole.
   ["INDEX", { run: (args) => {
     if (args.length < 1 || args.length > 3) return error("#N/A");
     if (isError(args[0])) return args[0];

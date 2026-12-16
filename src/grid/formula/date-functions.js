@@ -2,6 +2,8 @@
 // A date argument may be a number or a text a person could type as a date ("2024-03-01").
 // TODAY and NOW read the engine's clock (`ctx.now()`, a serial day with its time as a fraction).
 import { parseInput } from "../input.js";
+import { neutralInput } from "../locale-text.js";
+import { localeOf } from "../locales.js";
 import { MAX_SERIAL, civil, serial } from "../dates.js";
 import { asRange, error, isBlank, isError, single, toNumber } from "./values.js";
 
@@ -152,8 +154,8 @@ export const DATE_FUNCTIONS = [
   })],
   ["DATEDIF", call(3, 3, [day, day, text], ([start, end, unit]) => datedif(start, end, unit))],
   ["DAYS", call(2, 2, [day, day], ([end, start]) => end - start)],
-  ["DATEVALUE", call(1, 1, [text], ([value]) => {
-    const read = parseInput(value).content;
+  ["DATEVALUE", call(1, 1, [text], ([value], ctx) => {
+    const read = parseInput(neutralInput(value, localeOf(ctx.locale))).content;
     return typeof read === "number" ? Math.floor(read) : error("#VALUE!");
   })],
   ["NETWORKDAYS", call(2, 3, [day, day, (arg) => arg], ([start, end, extra]) => {

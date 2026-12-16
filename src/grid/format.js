@@ -96,10 +96,10 @@ function numberValue(text, match, locale) {
   const sign = negative && !blank ? "-" : "";
   const int = rounded.int.replace(/^0+(?=\d)/, "");
   const grouped = code === "#,##0" ? int.replace(/\B(?=(\d{3})+$)/g, locale.group) : int;
-  const currency = currencyMark;
-  const point = places ? locale.point + rounded.frac : "";
-  const percent = percentMark ? "%" : "";
-  return sign + currency + grouped + point + percent;
+  const digits = grouped + (places ? locale.point + rounded.frac : "") + (percentMark ? "%" : "");
+  if (!currencyMark) return sign + digits;
+  if (locale.currencyAt === "after") return `${sign}${digits} ${currencyMark}`;
+  return sign + currencyMark + (locale.currencyAt === "before-space" ? " " : "") + digits;
 }
 
 // The shown text of a value under a date, time or date-time code; null when the value falls
@@ -129,8 +129,11 @@ function autoShown(value) {
   return shown(Number(value.toPrecision(10)));
 }
 
+// A number's plain text with the region's decimal mark.
+const pointed = (text, value, locale) => (typeof value === "number" && locale.point !== "." ? text.replace(".", locale.point) : text);
+
 export function formatValue(value, fmt, locale = US) {
-  if (fmt === null || fmt === undefined || fmt === "") return autoShown(value);
+  if (fmt === null || fmt === undefined || fmt === "") return pointed(autoShown(value), value, locale);
   if (fmt === "@") return shown(value);
   const match = family(fmt);
   if (match) {

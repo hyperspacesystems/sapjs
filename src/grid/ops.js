@@ -642,14 +642,14 @@ export function targets(action) {
 }
 
 const contentOf = (cell) => {
-  if (!cell || cell.hidden) return null;
+  if (!cell || cell.hidden || cell.spill) return null;
   if (cell.f !== undefined) return { f: cell.f };
   return typed(cell.v ?? cell.text, cell.t === true);
 };
 
 // A formula restored by an inverse carries the stored result the cell had, so its bytes come back.
 export const inverseContent = (cell) => {
-  if (!cell || cell.hidden) return null;
+  if (!cell || cell.hidden || cell.spill) return null;
   if (cell.f === undefined) return typed(cell.v ?? cell.text, cell.t === true);
   if (cell.text === undefined && cell.v === undefined && cell.n === undefined) return { f: cell.f };
   return { f: cell.f, r: typed(cell.v ?? cell.text, cell.t === true) };
@@ -727,12 +727,22 @@ const blank = (cell) =>
 
 const isFormula = (content) => content !== null && typeof content === "object";
 
+// Whether an action merges or unmerges cells, which moves what covers what.
+export const remerges = (action) => (action.t === "batch" ? action.actions.some(remerges) : action.t === "merge" || action.t === "unmerge");
+
+const unfilled = (cell) => ({
+  text: "",
+  ...(cell.fmt !== undefined ? { fmt: cell.fmt } : {}),
+  ...(cell.style !== undefined ? { style: cell.style } : {}),
+});
+
 function cellFor(col, action, entry, old, derive) {
   const set = action.t === "set";
   const extra = (set ? entry[3] : entry[2]) ?? {};
   const fmt = nextFmt(old, extra);
   const effective = fmt !== undefined ? fmt : col && col.fmt !== undefined ? col.fmt : null;
-  const content = set ? entry[2] : contentOf(old);
+  const filled = !set && old?.spill === true;
+  const content = filled ? typed(old.v ?? old.text, old.t === true) : set ? entry[2] : contentOf(old);
   const result = !set && old && old.f !== undefined ? typed(old.v ?? old.text, old.t === true) : undefined;
   const oldEffective = old && old.fmt !== undefined ? old.fmt : col && col.fmt !== undefined ? col.fmt : null;
   const keepText = !set && old && (fmt === old.fmt || (fmt !== undefined && fmt === oldEffective)) && effective !== null && !isBuiltin(effective);
@@ -746,6 +756,7 @@ function cellFor(col, action, entry, old, derive) {
   }
   const next = { ...made };
   if (fmt !== undefined) next.fmt = fmt;
+  if (filled) next.spill = true;
   if (old && old.colspan !== undefined) next.colspan = old.colspan;
   if (old && old.rowspan !== undefined) next.rowspan = old.rowspan;
   const base = extra.css !== undefined ? (extra.css === "" ? undefined : extra.css) : old && old.style;
@@ -807,10 +818,12 @@ function deriveColCells(backing, action, c, derive) {
     const old = row.cells[c] ?? null;
     if (!old || old.hidden) return;
     if (old.fmt !== undefined) return;
-    const content = contentOf(old);
+    const filled = old.spill === true;
+    const content = filled ? typed(old.v ?? old.text, old.t === true) : contentOf(old);
     const result = old.f !== undefined ? typed(old.v ?? old.text, old.t === true) : undefined;
     const made = derive(content, col.fmt ?? null, result) ?? { text: "" };
     const next = { ...made };
+    if (filled) next.spill = true;
     if (old.colspan !== undefined) next.colspan = old.colspan;
     if (old.rowspan !== undefined) next.rowspan = old.rowspan;
     if (old.style !== undefined) next.style = old.style;
@@ -1515,9 +1528,10 @@ const holds = (box, top, bottom, left, right) =>
   box.row >= top && box.bottom <= bottom && box.col >= left && box.right <= right;
 
 // A cell whose format the grid does not know shows text the value alone does not say, so an inverse
-// that writes the cell back carries that text and `apply` writes it instead of the derived one.
+// that writes the cell back carries that text and `apply` writes it instead of the derived one. A
+// filled cell's text is the engine's, so it is never carried.
 const carriedText = (cell, col) => {
-  if (!cell || cell.hidden || cell.text === undefined) return undefined;
+  if (!cell || cell.hidden || cell.spill === true || cell.text === undefined) return undefined;
   const fmt = effectiveFmt(cell, col);
   return fmt !== null && !isBuiltin(fmt) ? cell.text : undefined;
 };
@@ -1596,7 +1610,8 @@ function writeMerge(backing, action) {
     return refusal("merge_stale", "the cells inside the merge are not the ones the action names");
   }
 
-  const anchor = { ...(backing.cell(top, left) ?? { text: "" }) };
+  const corner = backing.cell(top, left) ?? { text: "" };
+  const anchor = corner.spill === true ? unfilled(corner) : { ...corner };
   delete anchor.colspan;
   delete anchor.rowspan;
   if (anchor.text === undefined) anchor.text = "";

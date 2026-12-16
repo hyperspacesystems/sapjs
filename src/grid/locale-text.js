@@ -3,11 +3,12 @@
 // `parseInput`, and what the cell editor shows goes through `localEdit` after `editText`. Nothing
 // stored changes, so a file saved under one locale is byte-identical under another.
 import { tokenize } from "./formula/text.js";
-import { parseInput } from "./input.js";
+import { MONTH_NAME, parseInput } from "./input.js";
 import { EN_US } from "./locales.js";
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const isNeutral = (locale) => locale === EN_US || (locale.point === "." && locale.separator === "," && Object.keys(locale.functions).length === 0);
+const neutralFormulas = (locale) => locale === EN_US || (locale.point === "." && locale.separator === "," && Object.keys(locale.functions).length === 0);
+const isNeutral = (locale) => locale === EN_US || (neutralFormulas(locale) && locale.dateOrder === "mdy");
 
 const reverse = new WeakMap();
 function englishNames(locale) {
@@ -22,7 +23,7 @@ function englishNames(locale) {
 // The neutral formula as a person in this locale reads it: local function names and booleans, the
 // local decimal mark and argument separator. Text in quotes and references are left as they are.
 export function toLocalFormula(f, locale) {
-  if (isNeutral(locale) || typeof f !== "string" || f[0] !== "=") return f;
+  if (neutralFormulas(locale) || typeof f !== "string" || f[0] !== "=") return f;
   const body = f.slice(1);
   let out = "";
   let at = 0;
@@ -45,7 +46,7 @@ const NAME = /^[\p{L}_][\p{L}\p{N}_.]*/u;
 // English "," between arguments in a locale that writes ";", which would otherwise be read as a
 // different formula. Text in quotes and quoted tab names are copied as they are.
 export function fromLocalFormula(text, locale) {
-  if (isNeutral(locale) || text[0] !== "=") return text;
+  if (neutralFormulas(locale) || text[0] !== "=") return text;
   const names = englishNames(locale);
   const bools = locale.bools.map((b) => b.toUpperCase());
   let out = "=";
@@ -89,10 +90,28 @@ export function fromLocalFormula(text, locale) {
   return out;
 }
 
+// a money mark (CURRENCY_MARKS) before the digits, either side of a sign, or after them, with or
+// without a space: "€ 1.234,50", "R$ 5", "-5,00 €", "5€"
+const MONEY = /^([+-]?)\s*(R\$|[$£€])\s*(.*)$|^(.*?)\s*(R\$|[$£€])$/;
+
+// The code a typed date gets in this region: `parseInput` gives the month-first codes, and a
+// German file shows 14.3.2026 as typed, under d.m.yyyy.
+export function typedFmt(fmt, locale) {
+  if (fmt === "m/d/yyyy") return locale.codes.date;
+  if (fmt === "m/d/yyyy h:mm") return locale.codes.datetime;
+  if (fmt === "m/d/yyyy h:mm:ss") return `${locale.codes.date} h:mm:ss`;
+  return fmt;
+}
+
 const DATE_ORDER = (locale) => new RegExp(`^(\\d{1,2})${escape(locale.dateSep)}(\\d{1,2})(?:${escape(locale.dateSep)}(\\d{2,4}))?${locale.dateSep === "." ? "\\.?" : ""}(\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp][Mm])?)?$`);
 
+// English month names read alike in every English region: "14 March 2026" and "March 14, 2026"
+// name their month, and a day-first region types "14 Mar" for 14 March this year.
+const NAMED_MONTH = new RegExp(`(?:^|\\s)(?:${MONTH_NAME})(?=$|[\\s,])`, "i");
+const DAY_MONTH = new RegExp(`^(0?[1-9]|[12]\\d|3[01])\\s+(${MONTH_NAME})$`, "i");
+
 // What a person in this locale typed into a cell, as the text `parseInput` reads the same way in
-// the neutral form: "1.234,56" is "1234.56", "5.3.2024" is "3/5/2024", "WAHR" is "TRUE", and a
+// the neutral form: "1.234,56" is "1,234.56", "5.3.2024" is "3/5/2024", "WAHR" is "TRUE", and a
 // formula is translated, or null when it holds an English "," or ".". Text that would read as
 // something else in the neutral form ("12.5" or "true" in German) is kept as text.
 export function neutralInput(text, locale) {
@@ -106,12 +125,18 @@ export function neutralInput(text, locale) {
   if (upper === locale.bools[0].toUpperCase()) return "TRUE";
   if (upper === locale.bools[1].toUpperCase()) return "FALSE";
   const group = locale.group === " " ? "[\\u202f\\u00a0 ]" : escape(locale.group);
-  const currency = escape(locale.currency);
-  const bare = trimmed.replace(new RegExp(`^([+-]?)\\s*${currency}\\s*|\\s*${currency}$`), "$1");
+  const money = MONEY.exec(trimmed);
+  const mark = money === null ? "" : money[2] ?? money[5];
+  const bare = money === null ? trimmed : money[2] !== undefined ? money[1] + money[3] : money[4];
   const number = new RegExp(`^([+-]?)([1-9]\\d{0,2}(?:${group}\\d{3})+|\\d+)?(?:${escape(locale.point)}(\\d+))?([eE][+-]?\\d+)?(\\s*%)?$`).exec(bare);
-  if (number && (number[2] || number[3])) return `${number[1]}${(number[2] ?? "0").replace(/\D/g, "")}${number[3] ? "." + number[3] : ""}${number[4] ?? ""}${number[5] ? "%" : ""}`;
+  if (number && (number[2] || number[3]) && !(mark !== "" && (number[4] || number[5]))) return `${number[1]}${mark}${(number[2] ?? "0").replace(/\D/g, ",")}${number[3] ? "." + number[3] : ""}${number[4] ?? ""}${number[5] ? "%" : ""}`;
   const date = DATE_ORDER(locale).exec(trimmed);
   if (date) return `${date[2]}/${date[1]}${date[3] ? "/" + date[3] : ""}${date[4] ?? ""}`;
+  if (neutralFormulas(locale)) {
+    const dayMonth = DAY_MONTH.exec(trimmed);
+    if (dayMonth) return `${dayMonth[2]} ${dayMonth[1]}`;
+    if (NAMED_MONTH.test(trimmed)) return text;
+  }
   // Anything else that the neutral form would read as a number or a date stays text.
   return typeof parseInput(text, { today: 0 }).content === "string" ? text : "'" + text;
 }

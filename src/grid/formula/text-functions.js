@@ -3,6 +3,8 @@
 // (day names, two-digit years, zero padding).
 import { formatValue } from "../format.js";
 import { parseInput } from "../input.js";
+import { neutralInput } from "../locale-text.js";
+import { localeOf, shownOf } from "../locales.js";
 import { civil, clock } from "../dates.js";
 import { error, isBlank, isError, isRange, single, toBool, toNumber, toText, wildcardSource } from "./values.js";
 
@@ -56,6 +58,11 @@ const call = (min, max, reads, body) => ({
   },
 });
 
+// `call` for a function that reads the file's region: the body gets the region last.
+const regional = (min, max, reads, body) => ({
+  run: (args, ctx) => call(min, max, reads, (...values) => body(...values, localeOf(ctx.locale))).run(args),
+});
+
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const pad = (n, width) => String(n).padStart(width, "0");
@@ -107,13 +114,13 @@ function dateCode(value, fmt) {
   return out;
 }
 
-function textOf(value, fmt) {
+function textOf(value, fmt, locale) {
   if (typeof value === "string") {
     const number = toNumber(value);
     if (isError(number)) return value;
     value = number;
   }
-  const drawn = formatValue(value, fmt);
+  const drawn = formatValue(value, fmt, shownOf(locale));
   if (drawn !== null) return drawn;
   if (typeof value !== "number") return toText(value);
   // Zero padding: "000" shows 12 as 012.
@@ -172,16 +179,16 @@ export const TEXT_FUNCTIONS = [
   ["FIND", call(2, 3, [text, text, count], (needle, hay, start = 1) => find(needle, hay, start, false))],
   ["SEARCH", call(2, 3, [text, text, count], (needle, hay, start = 1) => find(needle, hay, start, true))],
   ["REPLACE", call(4, 4, [text, count, count, text], (s, start, n, by) => (start < 1 || n < 0 ? error("#VALUE!") : slice(s, 0, start - 1) + by + slice(s, start - 1 + n)))],
-  ["TEXT", call(2, 2, [single, text], (value, fmt) => textOf(value, fmt))],
+  ["TEXT", regional(2, 2, [single, text], (value, fmt, locale) => textOf(value, fmt, locale))],
   // A text reads as a person typing it into a cell would: "1,234", "12%", "$1,000", a date.
-  ["VALUE", call(1, 1, [single], (value) => {
+  ["VALUE", regional(1, 1, [single], (value, locale) => {
     if (typeof value === "number") return value;
     if (isBlank(value)) return 0;
     if (typeof value !== "string") return error("#VALUE!");
+    const read = parseInput(neutralInput(value, locale)).content;
+    if (typeof read === "number") return read;
     const plain = toNumber(value);
-    if (!isError(plain)) return plain;
-    const read = parseInput(value).content;
-    return typeof read === "number" ? read : error("#VALUE!");
+    return isError(plain) ? error("#VALUE!") : plain;
   })],
   ["HYPERLINK", call(1, 2, [text, text], (url, label) => label ?? url)],
 ];

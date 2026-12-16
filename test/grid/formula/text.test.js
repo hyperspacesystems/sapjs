@@ -20,8 +20,9 @@ test("tokenize spans", () => {
   expect(tokenize("'Q1 2026'!B2")[0]).toMatchObject({ type: "cell", sheet: "Q1 2026", col: "B", row: 2, start: 0, end: 12 });
 });
 
+// Bug: 1:$5 was read as the number 1 and gave #ERROR!, while $1:5 and $1:$5 parsed.
 test("row ranges parse past a tab name or a dollar", () => {
-  for (const [src, sheet] of [["Budget!1:5", "Budget"], ["$1:$5", null]]) {
+  for (const [src, sheet] of [["Budget!1:5", "Budget"], ["$1:$5", null], ["1:$5", null]]) {
     const parsed = parse(src);
     expect(parsed.error).toBeUndefined();
     expect(parsed.refs).toHaveLength(1);

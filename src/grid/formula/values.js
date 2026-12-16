@@ -50,8 +50,8 @@ export function toBool(value) {
   return error("#VALUE!");
 }
 
-// A single value from a range that stands where one value goes (`=A1:A3` in a cell): its only cell,
-// else #VALUE!. v1 has no spilled arrays.
+// A single value from a range that stands where one value goes (an operand, an argument): its only
+// cell, else #VALUE!. A formula's own range result is an array the engine fills before this runs.
 export const single = (value) => (isRange(value) ? (value.height === 1 && value.width === 1 ? value.get(0, 0) : error("#VALUE!")) : value);
 
 // A number as a formula's text shows it: up to 15 significant digits, no exponent below 1e21.
@@ -164,6 +164,33 @@ export function percent(value) {
 // The same value: errors by code and reason, numbers by Object.is.
 export const sameValue = (left, right) =>
   Object.is(left, right) || (isError(left) && isError(right) && left.error === right.error && left.reason === right.reason);
+
+// An array a function returns: rows of values, read as a range is.
+export function arrayOf(rows) {
+  const height = rows.length;
+  const width = height === 0 ? 0 : rows[0].length;
+  return {
+    isRange: true,
+    height,
+    width,
+    innerHeight: height,
+    innerWidth: width,
+    outside: 0,
+    top: 0,
+    left: 0,
+    get: (i, j) => (i < height && j < width ? rows[i][j] ?? null : null),
+    subtotal: () => false,
+    forEach(visit) {
+      for (let i = 0; i < height; i++) for (let j = 0; j < width; j++) visit(rows[i][j] ?? null, i, j);
+    },
+  };
+}
+
+// The rows of a range or value, each a list of its values.
+export function rowsOf(value) {
+  const range = asRange(value);
+  return Array.from({ length: range.height }, (_, i) => Array.from({ length: range.width }, (_, j) => range.get(i, j)));
+}
 
 // A value as a range of one cell, so a function that walks ranges takes a plain value too.
 export const asRange = (value) =>

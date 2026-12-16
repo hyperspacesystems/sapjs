@@ -267,6 +267,29 @@ test("formatters arriving draw both the typed cells and the formulas of a stale 
   }
 });
 
+// Bug: a filled cell was rebuilt from its content, which a filled cell does not have, so a formatter
+// arriving for its column blanked the array's results and dropped their spill mark.
+test("formatters arriving draw the cells an array fills and keep them filled", () => {
+  Sap.use(gridPlugin);
+  const KG = '0.0 "kg"';
+  const root = document.createElement("main");
+  const sheet = { ...sheetOf("s1", 3, 2, { "0,1": { text: "", f: "=A1:A2" } }), stale: true };
+  sheet.cols[0].fmt = KG;
+  sheet.rows[0].cells[0] = { text: "30", n: true };
+  sheet.rows[1].cells = [{ text: "40", n: true }, { text: "40", n: true, spill: true }];
+  sheet.cols[1].fmt = KG;
+  root.innerHTML = `<section item data-id="s1" data-pos="A"><h2 bind="name">Sheet</h2>${tableHtml(sheet)}</section>`;
+  document.body.replaceChildren(root);
+  createSheets(root, { write: (fn) => fn() });
+  const remove = Sap.grid.extend({ formatters: [{ test: (fmt) => fmt.endsWith('"kg"'), format: (value) => `${Number(value).toFixed(1)} kg`, kind: () => "number" }] });
+  try {
+    const filled = tableIn(root, "s1").querySelectorAll("tbody tr")[1].children[1];
+    expect([textAt(root, "s1", 1, 0), filled.textContent, filled.hasAttribute("spill")]).toEqual(["40.0 kg", "40.0 kg", true]);
+  } finally {
+    remove();
+  }
+});
+
 // Bug this guards: grid-functions read the grid from window.Sap, which a page that loads the plugin
 // files before sap.js does not have yet, so setup threw and the plugin never installed.
 test("grid-functions reaches the grid through the kit, before window.Sap exists", () => {
@@ -280,6 +303,32 @@ test("grid-functions reaches the grid through the kit, before window.Sap exists"
   } finally {
     globalThis.Sap = saved;
   }
+});
+
+// Bug: a formula over money showed a bare number when it totalled with a condition, chose with IF,
+// filled cells with an array function or read another tab, so a budget's totals lost their currency.
+test("money keeps its currency through conditional totals, IF, array functions, other tabs and the cells an array fills", () => {
+  const root = document.createElement("main");
+  const tab = (id, name, pos, sheet) => `<section item data-id="${id}" data-pos="${pos}"><h2 bind="name">${name}</h2>${tableHtml(sheet)}</section>`;
+  root.innerHTML = tab("s1", "Budget", "A", sheetOf("s1", 6, 6, {})) + tab("s2", "Notes", "B", sheetOf("s2", 3, 3, {}));
+  document.body.replaceChildren(root);
+  const sheets = createSheets(root, { write: (fn) => fn() });
+  const grid = sheets.grid(tableIn(root, "s1"));
+  const notes = sheets.grid(tableIn(root, "s2"));
+  grid.setRange("A1", [["pens", 5], ["ink", 12], ["pens", 3]]);
+  grid.format("B1:B3", { fmt: "€#,##0.00" });
+  const shows = (on, ref) => [on.cell(ref).fmt, on.cell(ref).text];
+
+  grid.set("D1", '=SUMIF(A1:A3,"pens",B1:B3)');
+  expect(shows(grid, "D1")).toEqual(["€#,##0.00", "€8.00"]);
+  grid.set("D2", '=SUMIFS(B1:B3,A1:A3,"ink")');
+  expect(shows(grid, "D2")).toEqual(["€#,##0.00", "€12.00"]);
+  grid.set("D3", "=IF(B1>4,B1,0)");
+  expect(shows(grid, "D3")).toEqual(["€#,##0.00", "€5.00"]);
+  grid.set("E1", "=FILTER(B1:B3,B1:B3>4)");
+  expect([shows(grid, "E1"), grid.cell("E2").text]).toEqual([["€#,##0.00", "€5.00"], "€12.00"]);
+  notes.set("A1", "=SUM(Budget!B1:B3)");
+  expect(shows(notes, "A1")).toEqual(["€#,##0.00", "€20.00"]);
 });
 
 test("a typed formula brings the format of what it computes", () => {

@@ -19,7 +19,8 @@ const KNOWN = ["rows", "cols", "cells", "results", "rescanned", "structure"];
 // A formula cell with the result the engine holds for it, as `extras(sheetId, rowId, colId)`
 // gives it: `{ text, v, n, t }`, the shown text, the value, and whether it is a number or a text
 // that reads as one (an absent field is not written). A cell with no formula, or one a merge
-// covers, has no result to write.
+// covers, has no result to write. `extras.filled(sheetId, rowId)`, when given, lists the cells an
+// array fills in the row as `[colId, cell]`, written whole.
 function withExtras(sheetId, row, cols, extras) {
   if (!extras) return row;
   let cells = null;
@@ -35,6 +36,17 @@ function withExtras(sheetId, row, cols, extras) {
     }
     cells[c] = next;
   });
+  const filled = typeof extras.filled === "function" ? extras.filled(sheetId, row.id) : undefined;
+  if (filled !== undefined && filled.length > 0) {
+    cells ??= row.cells.slice();
+    const at = new Map(cols.map((col, c) => [col.id, c]));
+    for (const [colId, cell] of filled) {
+      const c = at.get(colId);
+      if (c === undefined) continue;
+      while (cells.length < c) cells.push(null);
+      cells[c] = cell;
+    }
+  }
   return cells ? { ...row, cells } : row;
 }
 

@@ -33,7 +33,7 @@ test("German formulas, numbers, dates and booleans read as their neutral form", 
   expect(fromLocalFormula("=SUMME(A1, B1)", de)).toBe(null);
   expect(fromLocalFormula("=SVERWEIS(3;C1:C6;1;FALSCH)", de)).toBe("=VLOOKUP(3,C1:C6,1,FALSE)");
   const read = (text) => neutralInput(text, de);
-  expect([read("1.234,56"), read("12,5 %"), read("-3,5"), read("5.3.2024"), read("WAHR"), read("Hallo")]).toEqual(["1234.56", "12.5%", "-3.5", "3/5/2024", "TRUE", "Hallo"]);
+  expect([read("1.234,56"), read("12,5 %"), read("-3,5"), read("5.3.2024"), read("WAHR"), read("Hallo")]).toEqual(["1,234.56", "12.5%", "-3.5", "3/5/2024", "TRUE", "Hallo"]);
 });
 
 // Bug this guards: German typing stored "1.234,56" as text, or "=SUMME(A1;A2)" untranslated, so an
@@ -48,7 +48,7 @@ test("a sheet typed in German saves the same bytes as the same sheet typed in En
     return { html: table.outerHTML, grid, table };
   };
   const german = typeInto("de", [["A1", "1.234,56"], ["B1", "5.3.2024"], ["C1", "WAHR"], ["A2", "=SUMME(A1;2,5)"], ["B2", "12,5 %"]]);
-  const english = typeInto("en-US", [["A1", "1234.56"], ["B1", "3/5/2024"], ["C1", "TRUE"], ["A2", "=SUM(A1,2.5)"], ["B2", "12.5%"]]);
+  const english = typeInto("en-US", [["A1", "1,234.56"], ["B1", "3/5/2024"], ["C1", "TRUE"], ["A2", "=SUM(A1,2.5)"], ["B2", "12.5%"]]);
   expect(german.html).toBe(english.html);
   expect(german.grid.input("A1")).toBe("1234,56");
   expect(german.grid.input("A2")).toBe("=SUMME(A1;2,5)");

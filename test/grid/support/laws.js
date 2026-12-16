@@ -20,6 +20,15 @@ const stable = (value) => {
 // A new formula marks the table stale and no action clears it, so the bytes are compared without it.
 const unstale = (bytes) => bytes.replace(/^(<table grid(?: freeze-cols="[0-9]+")?) stale/, "$1");
 
+// A filled cell's value comes from the engine, which these lists run without: the inverse of typing
+// over a filled cell clears it and only the engine fills it again, so the inverse checks compare
+// the bytes with the values of filled cells left out, and a row's empty cells at its end dropped
+// as the writer drops them.
+export const withoutFilled = (bytes) =>
+  bytes
+    .replace(/<td(?: n)?(?: t)?(?: v="[^"]*")?( fmt="[^"]*")? spill( style="[^"]*")?>[^<]*<\/td>/g, "<td$1$2></td>")
+    .replace(/(?:<td><\/td>)+<\/tr>/g, "</tr>");
+
 export function splitTables(src) {
   const starts = [];
   for (let at = src.indexOf("<table grid"); at !== -1; at = src.indexOf("<table grid", at + 1)) starts.push(at);
@@ -65,7 +74,7 @@ const named = (kind, granted) =>
 // The value a cell holds, whatever its format makes it show; a cell with no text and no cell at all
 // hold the same nothing.
 const contentOf = (cell) => {
-  if (cell === null) return null;
+  if (cell === null || cell.spill === true) return null;
   const value = cellValue(cell);
   if (cell.f !== undefined) return `f:${cell.f}:${typeof value}:${String(value)}`;
   return value;
@@ -415,13 +424,14 @@ export function runList(engine, { start, actions, formulas = null, seed = 0, lis
         );
         const sameContent = contentOf(change.from) === contentOf(change.to);
         const fields = change.changed;
+        const filled = change.from?.spill === true || change.to?.spill === true;
         if (!sameContent) {
           if (!named("content", granted) && !exemptContent) missing.push(`${change.row}/${change.col} content needs content`);
-        } else if (fields.some((field) => CONTENT_FIELDS.includes(field))) {
+        } else if (!filled && fields.some((field) => CONTENT_FIELDS.includes(field))) {
           if (!named("fmt", granted) && !columnFmt && !exemptSpan) missing.push(`${change.row}/${change.col} text needs a format target`);
         }
         for (const field of fields) {
-          if (CONTENT_FIELDS.includes(field)) continue;
+          if (CONTENT_FIELDS.includes(field) || (filled && field === "spill")) continue;
           if (exemptSpan && (field === "colspan" || field === "rowspan" || field === "fmt")) continue;
           const kind = targetKind(field);
           if (kind === "style" && exemptStyle) continue;
@@ -465,7 +475,7 @@ export function runList(engine, { start, actions, formulas = null, seed = 0, lis
     if (undone.out !== "applied") {
       return failure("C10 the inverse applies", index, action, before, after, `${undone.code} ${undone.detail}`);
     }
-    if (unstale(bytesOf(copy)) !== unstale(before)) {
+    if (withoutFilled(unstale(bytesOf(copy))) !== withoutFilled(unstale(before))) {
       return failure("C10 the inverse restores the bytes", index, action, before, after);
     }
     const redone = apply(copy, undone.inverse, { derive, formulas });

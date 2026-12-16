@@ -1,0 +1,52 @@
+import { applyWorkbook, createEngine, modelWorkbook } from "../../src/grid/index.js";
+
+const KEYS = "ABCDEFGH".split("");
+const sheet = (formulas) => ({
+  cols: [{ id: "c1", pos: "A" }, { id: "c2", pos: "B" }],
+  rows: formulas.map((f, r) => ({ id: `r${r + 1}`, pos: KEYS[r], cells: [{ text: "1.25", n: true }, { f, text: "" }] })),
+});
+const FORMULAS = ['=TEXT(1234.5,"#,##0.00")', '=VALUE("1.234,5")', '=DATEVALUE("14.3.2026")', "=A1*2", '=TEXT(A1,"0.0%")'];
+const opened = (settings) => {
+  const wb = modelWorkbook([{ id: "s1", name: "Data", pos: "A", sheet: sheet(FORMULAS) }], settings);
+  const engine = createEngine(wb);
+  engine.load();
+  return { wb, engine };
+};
+const results = (engine) => FORMULAS.map((f, r) => engine.result("s1", `r${r + 1}`, "c2"));
+const shown = (wb) => wb.sheets()[0].backing.sheet.rows.map((row) => row.cells[1].text);
+
+// Guards: TEXT draws, and VALUE and DATEVALUE read, in the file's region, as Google Sheets does.
+// Bug: a German file's TEXT shows 1,234.50 and VALUE("1.234,5") is #VALUE!.
+test("TEXT, VALUE and DATEVALUE follow the file's region", () => {
+  const { wb, engine } = opened({ locale: "de" });
+  expect(results(engine)).toEqual(["1.234,50", 1234.5, 46095, 2.5, "125,0%"]);
+  expect(shown(wb)).toEqual(["1.234,50", "1234,5", "46095", "2,5", "125,0%"]);
+});
+
+test("the same formulas in a United States file", () => {
+  const { engine } = opened();
+  expect(results(engine)).toEqual(["1,234.50", { error: "#VALUE!" }, { error: "#VALUE!" }, 2.5, "125.0%"]);
+});
+
+// Guards: a region change computes again what reads the region and redraws every result, and its
+// undo puts the old results back. Bug: the engine keeps the region it loaded with, so TEXT shows
+// the old region's marks until the file is opened again.
+test("a region change computes the region's functions again", () => {
+  const { wb, engine } = opened();
+  const out = applyWorkbook(wb, { v: 1, t: "settings", set: { locale: "de" } }, { engine });
+  expect(out.out).toBe("applied");
+  expect(results(engine)).toEqual(["1.234,50", 1234.5, 46095, 2.5, "125,0%"]);
+  expect(shown(wb)).toEqual(["1.234,50", "1234,5", "46095", "2,5", "125,0%"]);
+  applyWorkbook(wb, out.inverse, { engine });
+  expect(results(engine)).toEqual(["1,234.50", { error: "#VALUE!" }, { error: "#VALUE!" }, 2.5, "125.0%"]);
+  expect(shown(wb)).toEqual(["1,234.50", "#VALUE!", "#VALUE!", "2.5", "125.0%"]);
+});
+
+// Guards: a region a peer's room wrote (the settings block set with no step on this page) reaches
+// the engine at its next update. Bug: the engine computes in the region it loaded with.
+test("a region set from outside reaches the engine at its next update", () => {
+  const { wb, engine } = opened();
+  wb.setSettings({ locale: "de" });
+  engine.update({ sheets: [], structure: false, cells: [], rows: [], cols: [], table: [], formulas: [] }, { fromStep: false });
+  expect(results(engine)[0]).toBe("1.234,50");
+});

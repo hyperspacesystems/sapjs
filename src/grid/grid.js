@@ -44,17 +44,18 @@ import { copyRule } from "./codec/rules.js";
 import { ruleHtml } from "./codec/write.js";
 import { QueryRefused } from "./codec/read.js";
 import { cellValue, shown, typed } from "./codec/value.js";
-import { adoptFmt, contentOf, derive, effectiveFmt, waitsForFormatter } from "./content.js";
+import { adoptFmt, contentOf, derive, effectiveFmt, regionDerive, waitsForFormatter } from "./content.js";
 import { DelimitedError, detectDelimiter, parseDelimited, protectField, writeDelimited } from "./csv.js";
 import { serial } from "./dates.js";
 import { fmtKind, onFormattersChanged } from "./format.js";
 import { editText, parseInput } from "./input.js";
-import { localEdit, neutralInput } from "./locale-text.js";
-import { localeOf } from "./locales.js";
+import { localEdit, neutralInput, typedFmt } from "./locale-text.js";
+import { EN_US, localeOf } from "./locales.js";
 import { normalizeSheet } from "./normalize.js";
 import { createEngine } from "./formula/engine.js";
 import { inferFmt } from "./formula/infer-fmt.js";
-import { apply as applyAction, GridRefused } from "./ops.js";
+import { apply as applyAction, GridRefused, remerges } from "./ops.js";
+import { formulaMatches } from "./rule-formula.js";
 import { applyWorkbook } from "./workbook.js";
 import { domWorkbook } from "./workbook-dom.js";
 
@@ -193,22 +194,21 @@ function recordsOf(changes, key) {
 // is no longer what it named. A new height, width, style or format moves nothing.
 const RESHAPING = new Set(["insert", "delete", "move"]);
 
-// Whether an action merges or unmerges cells, which moves what covers what.
-const remerges = (action) => (action.t === "batch" ? action.actions.some(remerges) : action.t === "merge" || action.t === "unmerge");
-
 // Whether a cell's `v` gives the text it shows under this format.
-function explains(cell, fmt) {
+function explains(cell, fmt, draw) {
   const value = typed(cell.v, cell.t === true);
-  return (cell.f === undefined ? derive(value, fmt) : derive({ f: cell.f }, fmt, value))?.text === cell.text;
+  return (cell.f === undefined ? draw(value, fmt) : draw({ f: cell.f }, fmt, value))?.text === cell.text;
 }
 
 // The cell in normal form under this format: its derived parts made again from its content, or a
 // formula's from its stored result, with its own format fields kept.
-function normal(cell, fmt) {
+function normal(cell, fmt, draw) {
+  const filled = cell.spill === true;
   const result = cell.f !== undefined ? typed(cell.v ?? cell.text, cell.t === true) : undefined;
-  const next = { ...(derive(contentOf(cell), fmt, result) ?? { text: "" }) };
+  const next = { ...(draw(filled ? typed(cell.v ?? cell.text, cell.t === true) : contentOf(cell), fmt, result) ?? { text: "" }) };
   for (const key of ["fmt", "colspan", "rowspan", "style"]) if (cell[key] !== undefined) next[key] = cell[key];
-  return blank(next) ? null : next;
+  if (filled) next.spill = true;
+  return blank(next) && !filled ? null : next;
 }
 
 // The cell a write from outside the grid leaves, with its derived parts put right. The text wins:
@@ -219,14 +219,14 @@ function normal(cell, fmt) {
 // A format no formatter knows, built in or added, cannot be checked: there the cell keeps its text
 // as written while a `v` holds its number, and a `v` left as it was beside new text under the same
 // format, the cell's own or the column it was under (`beforeColumn`), goes.
-function settled(before, after, column, beforeColumn = column) {
+function settled(before, after, column, beforeColumn, draw) {
   if (after === null || after.hidden === true) return after;
   const cell = { ...after };
   const fmt = effectiveFmt(cell, column);
   const known = fmtKind(fmt) !== "unknown";
-  if (cell.v !== undefined && cell.text !== (before?.text ?? "") && (known ? !explains(cell, fmt) : cell.v === before?.v && fmt === effectiveFmt(before, beforeColumn))) delete cell.v;
+  if (cell.v !== undefined && cell.text !== (before?.text ?? "") && (known ? !explains(cell, fmt, draw) : cell.v === before?.v && fmt === effectiveFmt(before, beforeColumn))) delete cell.v;
   if (!known && cell.v !== undefined) return cell;
-  return normal(cell, fmt);
+  return normal(cell, fmt, draw);
 }
 
 // The Grid of a <table grid>. Options: `write(fn)` runs fn as a write that is not an edit (the
@@ -242,8 +242,13 @@ function settled(before, after, column, beforeColumn = column) {
 // step changed on its tab as a change with source "workbook", and every tab hears the results the
 // engine wrote there as a change with source "derived" that names them in `results`.
 export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrite = () => true, schedule = () => {}, newId: mint = newId, today = localToday, engine = null, locale: localeTag = null } = {}) {
-  // The locale a person types and edits in ("de", "fr", ...); the table keeps the neutral form.
-  const locale = localeOf(localeTag);
+  // The region a person types, edits and reads in: on a page's sheets, the file's region (its
+  // settings block); a lone table types and edits in its `locale` option ("de") and draws in United
+  // States marks. The table keeps the neutral values either way.
+  const lone = localeOf(localeTag);
+  const fileRegion = () => (engine === null ? EN_US : localeOf(engine.workbook.settings().locale ?? ""));
+  const region = () => (engine === null ? lone : fileRegion());
+  const draw = () => (engine === null ? derive : regionDerive(derive, engine.workbook.settings()));
   if (table?.localName !== "table" || !table.hasAttribute("grid")) throw new TypeError("createGrid takes a <table grid> element");
   const known = grids.get(table);
   // A Grid made before its page's engine existed (a mount pass ran first) gives way to the
@@ -312,6 +317,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
   // opening a file never causes a save by itself. Returns that event, or null.
   function refresh(writeWith = write) {
     if (backing.sheet.stale !== true || issues.length > 0) return null;
+    const drawing = draw();
     const cols = backing.cols();
     const changes = [];
     let waiting = false;
@@ -328,7 +334,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
           if (waitsForFormatter(cell, look)) waiting = true;
           return;
         }
-        const next = normal(cell, look);
+        const next = normal(cell, look, drawing);
         if (!sameFields(cell, next, CELL_FIELDS)) changes.push({ r, c, row, column, cell, next });
       });
     });
@@ -362,10 +368,11 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
 
   // The rows of an area clipped to the sheet, each a list of what `read` gives for its cells.
   function eachRow({ top, left, bottom, right }, read) {
+    const cols = backing.cols();
     const lines = [];
     for (let r = top; r <= bottom; r++) {
       const line = [];
-      for (let c = left; c <= right; c++) line.push(read(backing.cell(r, c)));
+      for (let c = left; c <= right; c++) line.push(read(backing.cell(r, c), cols[c]));
       lines.push(line);
     }
     return lines;
@@ -389,11 +396,12 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     if (box.bottom < box.top || box.right < box.left) return "";
     // In a decimal-comma locale the file is ";"-delimited and numbers and dates are written as the
     // locale types them, so an export imports back unchanged under the same locale.
+    const locale = region();
     const local = locale.point === "," && delimiter === ",";
-    const field = (one) => {
+    const field = (one, column) => {
       const value = cellValue(one);
       let text = values === "raw" ? shown(value) : one?.text ?? "";
-      if (local && typeof value === "number") text = values === "raw" ? text.replace(".", locale.point) : localEdit(editText(value, one?.fmt ?? null, today()), value, locale);
+      if (local && typeof value === "number") text = values === "raw" ? text.replace(".", locale.point) : localEdit(editText(value, effectiveFmt(one, column), today()), value, locale);
       else if (local && typeof value === "string") text = localEdit(text, value, locale);
       return protect && typeof value === "string" ? protectField(text) : text;
     };
@@ -426,7 +434,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
   function editorText(own, fmt) {
     const content = contentOf(own);
     const text = editText(content, fmt, today());
-    return fmtKind(fmt) === "text" && typeof content === "string" ? text : localEdit(text, content, locale);
+    return fmtKind(fmt) === "text" && typeof content === "string" ? text : localEdit(text, content, region());
   }
 
   function on(type, listener) {
@@ -446,6 +454,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     const rowAt = new Map(old.rows.map((row, r) => [row.id, r]));
     const colAt = new Map(old.cols.map((col, c) => [col.id, c]));
     const cols = backing.cols();
+    const drawing = draw();
     backing.rows().forEach((row, r) => {
       const o = rowAt.get(row.id);
       cols.forEach((column, c) => {
@@ -455,7 +464,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
         const after = backing.cell(r, c);
         const redrawn = old.cols[oc].fmt !== column.fmt && after?.fmt === undefined;
         if (!redrawn && sameFields(before, after, CELL_FIELDS)) return;
-        const next = settled(before, after, column, old.cols[oc]);
+        const next = settled(before, after, column, old.cols[oc], drawing);
         if (!sameFields(after, next, CELL_FIELDS)) write(() => backing.putCell(r, c, next));
       });
     });
@@ -491,9 +500,10 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
       return whole();
     }
     const cols = backing.cols();
+    const drawing = draw();
     const cells = found.cells.map(({ row, col, before, after }) => {
       const c = col === null ? -1 : backing.colIndex(col);
-      const next = c < 0 ? after : settled(before, after, cols[c]);
+      const next = c < 0 ? after : settled(before, after, cols[c], cols[c], drawing);
       if (c >= 0 && !sameFields(after, next, CELL_FIELDS)) write(() => backing.putCell(backing.rowIndex(row), c, next));
       return { row, col, before: contentOf(before), after: contentOf(next) };
     });
@@ -696,16 +706,21 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     // A local number, date or formula reads as its neutral form. Text in a text "@" cell, and text
     // that only looks like a formula where formulas are kept as text, is never translated.
     const asText = fmtKind(effective) === "text" || (!formulas && String(item)[0] === "=");
-    const local = asText ? item : neutralInput(item, locale);
+    const local = asText ? item : neutralInput(item, region());
     if (local === null) throw new GridRefused("bad_formula", 'write the formula as this locale does: ";" between arguments and "," before decimals');
     const text = data && fmtKind(effective) === "text" ? unprotected(item) : local;
     let parsed = parseInput(text, { fmt: data && fmtKind(effective) !== "text" ? null : effective, today: today() });
     // A rewrite the neutral form does not read as a number or date stores what was typed, as text.
     if (local !== item && text === local && typeof parsed.content === "string") parsed = { content: String(item) };
+    if (parsed.fmt !== undefined) parsed = { ...parsed, fmt: typedFmt(parsed.fmt, fileRegion()) };
     // A formula typed into a cell with no format brings the format of what it computes.
     if (formulas && fmtKind(effective) === "auto" && parsed.content !== null && typeof parsed.content === "object" && typeof parsed.content.f === "string") {
-      const fmtHere = (sheet, row, col) => (sheet !== null || row >= rows.length || col >= cols.length ? null : effectiveFmt(backing.cell(row, col), cols[col]));
-      const inferred = inferFmt(parsed.content.f, fmtHere);
+      const fmtHere = (sheet, row, col) => {
+        const target = sheet === null ? backing : engine?.workbook.sheets().find((tab) => tab.name.toLowerCase() === sheet.toLowerCase())?.backing;
+        const list = target?.cols();
+        return target === undefined || row >= target.rows().length || col >= list.length ? null : effectiveFmt(target.cell(row, col), list[col]);
+      };
+      const inferred = inferFmt(parsed.content.f, fmtHere, fileRegion().codes.date);
       if (inferred !== null) parsed = { ...parsed, fmt: inferred };
     }
     const fmt = formats ? adoptFmt(effective, column?.fmt ?? null, parsed.fmt) : undefined;
@@ -744,7 +759,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
       if (!Array.isArray(types) || types.some((type) => type !== undefined && type !== "auto" && type !== "text")) {
         throw new GridRefused("bad_action", 'types lists "auto" or "text" for each column');
       }
-      block = parseDelimited(text, { delimiter: delimiter ?? (locale.point === "," ? detectDelimiter(text, { decimalComma: true }) : undefined) });
+      block = parseDelimited(text, { delimiter: delimiter ?? (region().point === "," ? detectDelimiter(text, { decimalComma: true }) : undefined) });
       return rowsFrom(at, block);
     });
     const fields = block.map((line) => line.map((field, j) => (asText(j) ? unprotected(field) : field)));
@@ -774,7 +789,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     if (!mayWrite(table)) throw new GridRefused("read_only", "this page may not write");
     rescan();
     const held = backing.sheet.rows.map((row) => row.cells.map((one) => (one ? { ...one } : null)));
-    const { sheet: next, repairs } = normalizeSheet(backing.sheet, { derive, hiddenText: issues.filter((issue) => issue.code === "hidden_text") });
+    const { sheet: next, repairs } = normalizeSheet(backing.sheet, { derive: draw(), hiddenText: issues.filter((issue) => issue.code === "hidden_text") });
     const cols = noRecords();
     const rows = noRecords();
     const cells = [];
@@ -887,7 +902,12 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     unmerge: command((ref) => buildUnmerge(backing, ref), true),
     freeze: command((counts) => buildFreeze(backing, counts)),
     rules: refusing(() => backing.rules().map(copyRule)),
+    ruleMatches: refusing((f, area, { from = area } = {}) =>
+      formulaMatches(f, bounds(area), { cellAt, size: { rows: backing.rows().length, cols: backing.cols().length }, sheet: nameOf(section), from: bounds(from) })),
     setRules: command((change) => buildRules(backing, change)),
+    // The region the Grid types and reads in, with its preset codes; and the region menu's step.
+    region,
+    setRegion: command((tag) => ({ v: 1, t: "settings", set: { locale: tag } })),
     apply: refusing(apply),
     dispatch: null,
     repair,
