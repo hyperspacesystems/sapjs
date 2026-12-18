@@ -781,9 +781,67 @@ test("moving a row out of a rule's range gives the rule to no row it did not cov
   const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled([rule], 20) }]);
   const out = applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "20:20", "1"));
   expect(out.out).toBe("applied");
-  expect(rulesOf(wb).map((one) => one.range)).toEqual(["C3:C20"]);
+  expect(rulesOf(wb).map((one) => [one.id, one.range])).toEqual([["k", "C3:C20"], ["k-1", "C1"]]);
   expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
   expect(rulesOf(wb).map((one) => one.range)).toEqual(["C2:C20"]);
+});
+
+// Bug: a row moved far out of a rule's range lost its checkbox or highlight, because a rule holds one
+// range; Google Sheets splits the range so every moved cell keeps its rule.
+test("a row moved far out of a rule's range keeps the rule as a piece of its own, and the undo joins them", () => {
+  const rules = [{ id: "w", pos: "V", kind: "when", range: "A2:C10", test: "formula", f: "=$B2>3", style: "color:#c00000" }];
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled(rules, 30) }]);
+  const out = applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "5:5", "20"));
+  expect(out.out).toBe("applied");
+  expect(rulesOf(wb).map((one) => [one.id, one.range, one.f])).toEqual([["w", "A2:C9", "=$B2>3"], ["w-1", "A19:C19", "=$B19>3"]]);
+  expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
+  expect(rulesOf(wb)).toEqual(rules);
+  expect(applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "5:5", "20")).out).toBe("applied");
+  expect(rulesOf(wb).map((one) => one.id)).toEqual(["w", "w-1"]);
+  expect(applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "19:19", "5")).out).toBe("applied");
+  expect(rulesOf(wb)).toEqual(rules);
+});
+
+test("a piece a coworker restyled stays its own rule when the row moves back", () => {
+  const rules = [{ id: "k", pos: "V", kind: "check", range: "C2:C10" }];
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled(rules, 30) }]);
+  const out = applyWorkbook(wb, buildMoveRows(tabOf(wb, "s1").backing, "5:5", "20"));
+  const piece = rulesOf(wb).find((one) => one.id === "k-1");
+  expect(applyWorkbook(wb, { v: 1, t: "rules", sheet: "s1", set: [{ ...piece, kind: "list", items: ["Yes"] }], remove: [] }).out).toBe("applied");
+  expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
+  expect(rulesOf(wb).map((one) => [one.id, one.kind, one.range])).toEqual([["k", "check", "C2:C10"], ["k-1", "list", "C5"]]);
+});
+
+test("a column moved far out of a rule's range splits it, and the moved column's piece takes the next free id", () => {
+  const rules = [
+    { id: "k", pos: "V", kind: "check", range: "B2:D9" },
+    { id: "k-1", pos: "W", kind: "check", range: "F20" },
+  ];
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled(rules, 40, 8) }]);
+  const out = applyWorkbook(wb, buildMoveCols(tabOf(wb, "s1").backing, "B:B", "H"));
+  expect(out.out).toBe("applied");
+  expect(rulesOf(wb).map((one) => [one.id, one.range]).sort()).toEqual([["k", "B2:C9"], ["k-1", "E20"], ["k-2", "G2:G9"]]);
+  expect(applyWorkbook(wb, out.inverse).out).toBe("applied");
+  expect(rulesOf(wb)).toEqual(rules);
+});
+
+// Bug: a whole-column highlight split by a column move never joined again, so removing it later left
+// the moved column highlighted; and a piece of a piece stayed behind after both rows came home.
+test("whole-column rules and pieces of pieces join their rule again when the moves are undone by hand", () => {
+  const wb = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled([{ id: "k", pos: "V", kind: "check", range: "B:D" }], 10, 8) }]);
+  expect(applyWorkbook(wb, buildMoveCols(tabOf(wb, "s1").backing, "C:C", "I")).out).toBe("applied");
+  expect(rulesOf(wb).map((one) => [one.id, one.range])).toEqual([["k", "B:C"], ["k-1", "H:H"]]);
+  expect(applyWorkbook(wb, buildMoveCols(tabOf(wb, "s1").backing, "H:H", "C")).out).toBe("applied");
+  expect(rulesOf(wb).map((one) => [one.id, one.range])).toEqual([["k", "B:D"]]);
+
+  const rows = modelWorkbook([{ id: "s1", name: "Budget", pos: "A", sheet: ruled([{ id: "k", pos: "V", kind: "check", range: "C2:C10" }], 30) }]);
+  const move = (from, to) => expect(applyWorkbook(rows, buildMoveRows(tabOf(rows, "s1").backing, from, to)).out).toBe("applied");
+  move("5:6", "21");
+  move("20:20", "26");
+  expect(rulesOf(rows).map((one) => one.id)).toEqual(["k", "k-1", "k-1-1"]);
+  move("19:19", "7");
+  move("25:25", "7");
+  expect(rulesOf(rows).map((one) => [one.id, one.range])).toEqual([["k", "C2:C10"]]);
 });
 
 test("a moved column carries its dropdown, and a dropdown's source follows the cells it names", () => {

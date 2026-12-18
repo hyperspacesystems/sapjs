@@ -1147,6 +1147,11 @@ function applyRevert(doc, action) {
   return { out: "applied", inverse: NULL_REVERT, skipped: uniq([...action.wrote.map(wroteTarget), ...dropped]) };
 }
 
+// The rules an undo's entries name, guarded like the fields it writes. An entry with no rule before or
+// after the step names a piece only the move back makes, which the undo then removes; the workbook
+// removes it only while no rule has that id, so it needs no guard of its own.
+const ruleTargets = (step) => (step?.rules ?? []).filter(([, , back, left]) => back !== null || left !== null).map(([s, id]) => ruleId(s, id));
+
 // The revert that undoes `action`, which just applied with workbook inverse `step`: `wrote` guards
 // every field the action wrote and every field its undo will write (a format change's undo also
 // writes each cell's shown text, and a region change's undo each format it recoded). A new tab's
@@ -1155,13 +1160,13 @@ function revertOf(doc, action, step) {
   if (action.t === "move") {
     const landed = new Set(action.to.rows.flatMap((r) => action.to.cols.map((c) => cellId(action.to.sheet, r, c))));
     const emptied = action.rows.flatMap((r) => action.cols.map((c) => cellId(action.sheet, r, c))).filter((id) => !landed.has(id));
-    return { v: 1, t: "revert", of: null, step, wrote: wroteOf(doc, frameOfDoc(doc), [...emptied, ...(step?.rules ?? []).map(([s, id]) => ruleId(s, id))], false) };
+    return { v: 1, t: "revert", of: null, step, wrote: wroteOf(doc, frameOfDoc(doc), [...emptied, ...ruleTargets(step)], false) };
   }
   const made = action.t === "insertSheet" ? [...cellsOfRecord(doc, action.sheet.id, "tab").map(([id]) => id), ...(tabIn(doc, action.sheet.id)?.sheet.rules ?? []).map((rule) => ruleId(action.sheet.id, rule.id))] : [];
   const sorted = action.t === "sort" && action.cols === null;
   const permutes = step?.action?.t === "sort" && step.action.to !== undefined;
   const recoded = step?.action?.t === "settings" ? step.restore.map(([s, r, c]) => (r === null ? `${colId(s, c)}#fmt` : cellId(s, r, c))) : [];
-  return { v: 1, t: "revert", of: null, step, wrote: permutes ? [] : wroteOf(doc, frameOfDoc(doc), [...targets(action), ...(step ? targets(step.action) : []), ...made, ...recoded, ...(step?.rules ?? []).map(([s, id]) => ruleId(s, id))], sorted) };
+  return { v: 1, t: "revert", of: null, step, wrote: permutes ? [] : wroteOf(doc, frameOfDoc(doc), [...targets(action), ...(step ? targets(step.action) : []), ...made, ...recoded, ...ruleTargets(step)], sorted) };
 }
 
 function apply(doc, action) {

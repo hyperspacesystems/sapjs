@@ -21,7 +21,7 @@ import { contentOf, derive as defaultDerive, effectiveFmt, redrawn, regionDerive
 import { apply, cellExtra, GridRefused, inverseContent, mergeBoxes, remerges } from "./ops.js";
 import { modelBacking } from "./backing-model.js";
 import { areaOf, bind, cornersUnordered, frameFrom, fromIds, idForm, idsOf, lossy, moveAnchored, originalSlots, parse, print, restoreSlots, shiftRows, skeletonOf, slotsOf, topLeftOf } from "./formula/text.js";
-import { COLOR, MAX_BOX_COL, sameRule } from "./codec/rules.js";
+import { COLOR, copyRule, MAX_BOX_COL, sameRule } from "./codec/rules.js";
 import { colIndex, colName } from "./a1.js";
 import { cleanSettings, settingsProblem } from "./settings.js";
 import { localeOf, timeCodes } from "./locales.js";
@@ -407,7 +407,7 @@ function restoreRule(run, sheet, id, back) {
   putRules(run, tab, [...rules.filter((rule) => rule.id !== id), ...(back === null ? [] : [back])]);
 }
 
-// One axis of a rule's range after a move, as its two end records: the box around the records it
+// One axis of a formula's range after a move, as its two end records: the box around the records it
 // covered, where that box takes in no record that stayed outside it; else the box around the ones
 // that stayed, so cells the move carried far away leave the rule there. A record the move puts
 // between them takes the rule, as an inserted one does. An open or past-the-edge end keeps the range
@@ -444,32 +444,79 @@ function carriedRefs(bound, before, after, carry) {
   return changed ? { ...bound, refs } : bound;
 }
 
-// A rule's range on its own tab after a move, or null for one this cannot read (another tab's).
-// `moved` holds the rows and columns the move gave new places.
-function carriedRange(range, sid, before, after, moved) {
+// One axis of a rule's range after a move, as runs of covered records in the order they now stand,
+// so a rule splits as Google Sheets splits it: covered records the move left side by side, or with
+// only records the move put there between them (those take the rule, as an inserted one does), make
+// one run, and covered records the move carried away start runs of their own. `home` is the run that
+// holds the first covered record that stayed. An open or past-the-edge end keeps the range as it was.
+function carriedRuns(first, last, axis, moved) {
+  const { was, wasAt, now, nowAt } = axis;
+  if (typeof first !== "string" || typeof last !== "string" || !wasAt.has(first) || !wasAt.has(last)) return { runs: [[first, last]], home: 0 };
+  const [lo, hi] = [wasAt.get(first), wasAt.get(last)].sort((x, y) => x - y);
+  const covered = was.slice(lo, hi + 1).filter((id) => nowAt.has(id));
+  if (covered.length === 0) return { runs: [[first, last]], home: 0 };
+  const spans = [];
+  for (const at of covered.map((id) => nowAt.get(id)).sort((x, y) => x - y)) {
+    const run = spans.at(-1);
+    if (run && now.slice(run[1] + 1, at).every((id) => moved.has(id))) run[1] = at;
+    else spans.push([at, at]);
+  }
+  const anchor = nowAt.get(covered.find((id) => !moved.has(id)) ?? covered[0]);
+  const forward = wasAt.get(first) <= wasAt.get(last);
+  return {
+    runs: spans.map(([top, bottom]) => (forward ? [now[top], now[bottom]] : [now[bottom], now[top]])),
+    home: spans.findIndex(([top, bottom]) => anchor >= top && anchor <= bottom),
+  };
+}
+
+// A rule's ranges on its own tab after a move, one for each row run and column run, the home one
+// first; null for one this cannot read (another tab's). `moved` holds the rows and columns the move
+// gave new places.
+function carriedRanges(range, sid, before, after, moved) {
   const bound = bind(`=${range}`, sid, before);
   const ref = bound?.refs.length === 1 ? bound.refs[0] : null;
   if (!ref || ref.unbound || ref.dead || ref.s !== sid) return null;
   const was = before.get(sid);
   const now = after.get(sid);
-  const [r0, r1] = carriedEnds(ref.r0, ref.r1, { was: was.rows, wasAt: was.rowAt, now: now.rows, nowAt: now.rowAt }, moved);
-  const [c0, c1] = carriedEnds(ref.c0, ref.c1, { was: was.cols, wasAt: was.colAt, now: now.cols, nowAt: now.colAt }, moved);
-  return print({ ...bound, refs: [{ ...ref, r0, r1, c0, c1 }] }, sid, before, after).slice(1);
+  const rows = carriedRuns(ref.r0, ref.r1, { was: was.rows, wasAt: was.rowAt, now: now.rows, nowAt: now.rowAt }, moved);
+  const cols = carriedRuns(ref.c0, ref.c1, { was: was.cols, wasAt: was.colAt, now: now.cols, nowAt: now.colAt }, moved);
+  const text = ([r0, r1], [c0, c1]) => {
+    const printed = print({ ...bound, refs: [{ ...ref, r0, r1, c0, c1 }] }, sid, before, after).slice(1);
+    const [from, to] = printed.split(":");
+    return typeof r0 === "string" && r0 === r1 && typeof c0 === "string" && c0 === c1 && from === to ? from : printed;
+  };
+  const out = [text(rows.runs[rows.home], cols.runs[cols.home])];
+  rows.runs.forEach((r, i) => cols.runs.forEach((c, j) => {
+    if (i !== rows.home || j !== cols.home) out.push(text(r, c));
+  }));
+  return out;
 }
 
 // A move carries each rule with its cells, as Sheets carries a checkbox, a dropdown or a conditional
-// format (`carriedEnds`). Its formula moves with the range's top-left cell, a list's or a chart's
-// source moves as a formula's reference does, and a chart stays where it is drawn.
-function carriedRule(rule, sid, before, after, moved) {
-  const range = rule.kind === "chart" ? rule.range : carriedRange(rule.range, sid, before, after, moved) ?? rule.range;
-  const out = { ...rule, range };
-  if (rule.source !== undefined) out.source = moveFormula(`=${rule.source}`, sid, before, after).slice(1);
-  if (rule.f !== undefined) {
-    const was = topLeftOf(rule.range);
-    const now = topLeftOf(range);
-    out.f = moveAnchored(rule.f, sid, before, after, now.row - was.row, now.col - was.col);
-  }
-  return out.range === rule.range && out.source === rule.source && out.f === rule.f ? rule : out;
+// format, in pieces when the move parts its cells (`carriedRuns`): the home piece first, then the
+// others, which still need ids. Each piece's formula is written for its own top-left cell, a list's or
+// a chart's source moves as a formula's reference does, and a chart stays where it is drawn.
+function carriedPieces(rule, sid, before, after, moved) {
+  const ranges = rule.kind === "chart" ? [rule.range] : carriedRanges(rule.range, sid, before, after, moved) ?? [rule.range];
+  const source = rule.source === undefined ? undefined : moveFormula(`=${rule.source}`, sid, before, after).slice(1);
+  const was = rule.f === undefined ? null : topLeftOf(rule.range);
+  return ranges.map((range) => {
+    const out = { ...rule, range };
+    if (source !== undefined) out.source = source;
+    if (was !== null) {
+      const now = topLeftOf(range);
+      out.f = moveAnchored(rule.f, sid, before, after, now.row - was.row, now.col - was.col);
+    }
+    return out.range === rule.range && out.source === rule.source && out.f === rule.f ? rule : out;
+  });
+}
+
+// The first `<id>-<n>` no rule in `taken` has, which it then takes: the id of a piece split off a rule.
+function freeRuleId(taken, id) {
+  let n = 1;
+  while (taken.has(`${id}-${n}`)) n += 1;
+  taken.add(`${id}-${n}`);
+  return `${id}-${n}`;
 }
 
 // The ids of the rows and columns a move gives new places on a tab.
@@ -484,15 +531,93 @@ function movedIds(action, sheet) {
   return out;
 }
 
-// Carries every rule of every tab through a row or column move. A move binds nothing again, so no
-// rule is rebound.
+// A tab's rules carried through a move: each rule in pieces where the move parts its cells, the new
+// pieces named `<id>-<n>`, then every piece the move sets back against its rule joined to it again.
+// A tab the move gave no record a new place keeps its rules as they are.
+function carryRules(rules, sid, before, after, moved) {
+  if (moved.size === 0) return rules;
+  const taken = new Set(rules.map((rule) => rule.id));
+  const next = [];
+  for (const rule of rules) {
+    const [home, ...rest] = carriedPieces(rule, sid, before, after, moved);
+    next.push(home, ...rest.map((piece) => ({ ...piece, id: freeRuleId(taken, rule.id) })));
+  }
+  return joinPieces(next, sid, after, moved);
+}
+
+// A rule's range as a box of places, an open end at Infinity, or null for one on another tab.
+function boxOf(range) {
+  const area = areaOf(range);
+  return area === null || area.sheet !== null ? null : { top: area.top, bottom: area.bottom ?? Infinity, left: area.left, right: area.right ?? Infinity };
+}
+
+// A box as one A1 range, open ends written as whole rows or columns, or null for one A1 cannot write.
+function areaText({ top, bottom, left, right }) {
+  if (right === Infinity) return left === 0 && bottom !== Infinity ? `${top + 1}:${bottom + 1}` : null;
+  if (bottom === Infinity) return top === 0 ? `${colName(left)}:${colName(right)}` : `${colName(left)}${top + 1}:${colName(right)}`;
+  return top === bottom && left === right ? cellAt(top, left) : `${cellAt(top, left)}:${cellAt(bottom, right)}`;
+}
+
+// A piece `<id>-<n>` (or `<id>-<n>-<m>`, a piece of a piece) joins the nearest rule up its id that
+// is still there, when the two are the same rule but for where they are, its formula written for its
+// own corner, together they cover one rectangle, and one of them holds a record this move placed:
+// moving a row out of a rule and back, by hand or by undo, leaves one rule, as it began, and pieces
+// a cut split off, which no move touched, stay as they are.
+function joinPieces(rules, sid, frame, moved) {
+  const at = frame.get(sid);
+  const plain = (rule) => JSON.stringify({ ...copyRule(rule), id: "", range: "", f: "" });
+  const contains = (a, b) => a.top <= b.top && a.bottom >= b.bottom && a.left <= b.left && a.right >= b.right;
+  const touches = (box) => [...moved].some((id) => {
+    const row = at.rowAt.get(id);
+    if (row !== undefined) return row >= box.top && row <= box.bottom;
+    const col = at.colAt.get(id);
+    return col !== undefined && col >= box.left && col <= box.right;
+  });
+  const joined = (parent, piece) => {
+    if (parent.kind === "chart" || plain(parent) !== plain(piece)) return null;
+    const [a, b] = [boxOf(parent.range), boxOf(piece.range)];
+    if (a === null || b === null || (!touches(a) && !touches(b))) return null;
+    const stacked = a.left === b.left && a.right === b.right && b.top <= a.bottom + 1 && a.top <= b.bottom + 1;
+    const beside = a.top === b.top && a.bottom === b.bottom && b.left <= a.right + 1 && a.left <= b.right + 1;
+    if (!stacked && !beside && !contains(a, b) && !contains(b, a)) return null;
+    if (parent.f !== undefined && piece.f !== moveAnchored(parent.f, sid, frame, frame, b.top - a.top, b.left - a.left)) return null;
+    const box = { top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom), left: Math.min(a.left, b.left), right: Math.max(a.right, b.right) };
+    const range = areaText(box);
+    if (range === null) return null;
+    const out = { ...parent, range };
+    if (parent.f !== undefined) out.f = moveAnchored(parent.f, sid, frame, frame, box.top - a.top, box.left - a.left);
+    return out;
+  };
+  const parentOf = (list, id) => {
+    for (let up = /^(.+)-\d+$/.exec(id); up !== null; up = /^(.+)-\d+$/.exec(up[1])) {
+      const parent = list.find((rule) => rule.id === up[1]);
+      if (parent) return parent;
+    }
+    return undefined;
+  };
+  let list = rules;
+  for (let again = true; again; ) {
+    again = false;
+    for (const piece of list) {
+      const parent = parentOf(list, piece.id);
+      const whole = parent ? joined(parent, piece) : null;
+      if (whole === null) continue;
+      list = list.filter((rule) => rule !== piece).map((rule) => (rule === parent ? whole : rule));
+      again = true;
+      break;
+    }
+  }
+  return list;
+}
+
+// Carries every rule of every tab through a row or column move (`carryRules`). A move binds nothing
+// again, so no rule is rebound.
 function reorderRules(run, action, before, after) {
   for (const tab of run.wb.sheets()) {
     const rules = tab.backing.rules();
     if (rules.length === 0 || !before.has(tab.id)) continue;
-    const moved = movedIds(action, tab.id);
-    const next = rules.map((rule) => carriedRule(rule, tab.id, before, after, moved));
-    if (next.some((rule, i) => rule !== rules[i])) putRules(run, tab, next);
+    const next = carryRules(rules, tab.id, before, after, movedIds(action, tab.id));
+    if (next.length !== rules.length || next.some((rule, i) => rule !== rules[i])) putRules(run, tab, next);
   }
   return new Set();
 }
@@ -512,14 +637,23 @@ function settleRules(run, action, ruleRestore, rulesBefore, before, inverse) {
     if (sameRule(rulesBefore.get(ruleKey(sheet, id))?.rule, left)) restoreRule(run, sheet, id, back);
   }
   const after = rulesOf(run.wb);
-  const comesHome = (sheet, was, now) => reorder && !!was && !!now && sameRule(carriedRule(now, sheet, frame, before, movedIds(action, sheet)), was);
+  // After a move, each tab's rules as the move back would carry them: a rule, or a piece the move
+  // split off, that the move back puts as it was needs no entry, and one the move back would put
+  // otherwise, or make (a piece it splits off), gets one, even when this step left it as it was.
+  const home = new Map();
+  if (reorder) {
+    for (const tab of run.wb.sheets()) {
+      if (!before.has(tab.id)) continue;
+      for (const rule of carryRules(tab.backing.rules(), tab.id, frame, before, movedIds(action, tab.id))) home.set(ruleKey(tab.id, rule.id), { sheet: tab.id, rule });
+    }
+  }
   const changes = [];
-  for (const key of new Set([...rulesBefore.keys(), ...after.keys()])) {
+  for (const key of new Set([...rulesBefore.keys(), ...after.keys(), ...home.keys()])) {
     const was = rulesBefore.get(key);
     const now = after.get(key);
-    if (sameRule(was?.rule, now?.rule) && !rebound.has(key)) continue;
-    if (comesHome((was ?? now).sheet, was?.rule, now?.rule)) continue;
-    changes.push([(was ?? now).sheet, (was ?? now).rule.id, was?.rule ?? null, now?.rule ?? null]);
+    if (reorder ? sameRule(home.get(key)?.rule, was?.rule) : sameRule(was?.rule, now?.rule) && !rebound.has(key)) continue;
+    const { sheet, rule } = was ?? now ?? home.get(key);
+    changes.push([sheet, rule.id, was?.rule ?? null, now?.rule ?? null]);
   }
   if (changes.length > 0) inverse.rules = changes;
 }
@@ -1036,18 +1170,7 @@ function applyMove(run, action, restore, inverseStep) {
   const blockBox = inverseStep ? null : boxOf(sr, sc);
   const placeBox = src.id === dst.id ? boxOf(dr, dc) : null;
   const within = (piece, box) => box !== null && piece.top >= box.top && piece.bottom <= box.bottom && piece.left >= box.left && piece.right <= box.right;
-  const areaText = ({ top, bottom, left, right }) => {
-    if (right === Infinity) return left === 0 && bottom !== Infinity ? `${top + 1}:${bottom + 1}` : null;
-    if (bottom === Infinity) return top === 0 ? `${colName(left)}:${colName(right)}` : `${colName(left)}${top + 1}:${colName(right)}`;
-    return top === bottom && left === right ? cellAt(top, left) : `${cellAt(top, left)}:${cellAt(bottom, right)}`;
-  };
   const taken = new Set([...sb.rules(), ...db.rules()].map((rule) => rule.id));
-  const freeId = (id) => {
-    let n = 1;
-    while (taken.has(`${id}-${n}`)) n += 1;
-    taken.add(`${id}-${n}`);
-    return `${id}-${n}`;
-  };
   const piece = (rule, whole, area) => ({ ...rule, range: areaText(area), ...(rule.f !== undefined ? { f: moveAnchored(rule.f, src.id, before, before, area.top - whole.top, area.left - whole.left) } : {}) });
   const split = (rule) => {
     const area = blockBox === null || rule.kind === "chart" ? null : areaOf(rule.range);
@@ -1064,7 +1187,7 @@ function applyMove(run, action, restore, inverseStep) {
     if (rest.length === 0 || rest.some((one) => areaText(one) === null)) return null;
     const part = piece(rule, whole, cut);
     if (anchored(src.id, action.rows, action.cols)(part)) return null;
-    return { part, rest: rest.filter((one) => !within(one, placeBox)).map((one) => ({ ...piece(rule, whole, one), id: freeId(rule.id) })) };
+    return { part, rest: rest.filter((one) => !within(one, placeBox)).map((one) => ({ ...piece(rule, whole, one), id: freeRuleId(taken, rule.id) })) };
   };
   const splits = sb.rules().map(split).filter((one) => one !== null);
   const going = [...sb.rules().filter((rule) => inside(src.id, action.rows, action.cols)(rule) && !anchored(src.id, action.rows, action.cols)(rule)), ...splits.map((one) => one.part)];
