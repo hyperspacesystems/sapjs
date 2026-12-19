@@ -5,6 +5,23 @@
 ### Fixed
 - An `editmode:contenteditable` element with no `bind` inside an `each=` row or a named template now reports `E61`, so a missing binding shows up while you build the page.
 
+## [0.15.0] - 2026-12-19
+
+### Added
+- Workbook region settings stored in `<script type="application/json" sheet-settings="">`, with `Sap.grid.regionFor`, `Sap.grid.shownOf` and `Sap.grid.vocabulary`, currency and day-first date formats, Google date presets and translated function names.
+- Array formulas (`ARRAYFORMULA`, `SEQUENCE`, `UNIQUE`, `FILTER`, `SORT`, `TRANSPOSE` and `SPLIT`) whose results fill cells below and to the right in the file's region and save with `spill`.
+- `REGEX` functions backed by RE2.
+- Conditional formatting rules with `test="formula"`, whose formulas stay with the cells they read.
+- Tab colors and hidden tabs, cell font family, font size, vertical alignment and text rotation styles, and chart axis titles, data labels, legend placement and series colors.
+
+### Changed
+- Cut and paste in a grid runs as one move action, including on merged cells, and moving rows or columns moves rules and formula ranges with them and splits a rule when a move parts its range.
+- Changing a workbook's region recodes preset date and time formats, and time functions read typed times.
+- Lookups lifted inside array formulas count against the recalculation budget, and tabs keep per-tab history.
+
+### Fixed
+- Range sort undo puts rows back by row id, and an undo never puts a formula back over a coworker's later edit.
+
 ## [0.14.0] - 2026-12-13
 
 ### Changed
