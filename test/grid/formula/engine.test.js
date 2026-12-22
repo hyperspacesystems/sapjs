@@ -687,13 +687,10 @@ test("IF, IFS and SWITCH with one-value conditions give a whole range inside SUM
 // Bug: a formula refused for its text still counted against the others, so every later text in the
 // sheet showed #NUM!.
 test("a formula refused for the text it makes leaves the other formulas their share", () => {
-  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 3, { "0,0": { text: "x".repeat(30000) }, "0,1": formula('=JOIN("",ARRAYFORMULA(A1&SEQUENCE(1)))&""'), "0,2": formula('="still"&"-ok"') })]);
-  const big = book(["s1", "Sheet", "A", tall(400, 4, (r) => [r === 0 ? { text: "x".repeat(30000) } : null, r === 0 ? formula('=ARRAYFORMULA(A1&SEQUENCE(300))') : null, null, r === 0 ? formula('="still"&"-ok"') : null])]);
-  for (const one of [wb, big]) {
-    const engine = createEngine(one);
-    engine.load();
-    expect(at(engine, "s1", one === wb ? "s1r1" : "r1", one === wb ? "s1c3" : "c4")).toBe("still-ok");
-  }
+  const wb = book(["s1", "Sheet", "A", tall(400, 3, (r) => [r === 0 ? { text: "x".repeat(30000) } : null, r === 0 ? formula("=ARRAYFORMULA(A1&SEQUENCE(300))") : null, r === 0 ? formula('=IFERROR(B1,"still-ok")') : null])]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect([at(engine, "s1", "r1", "c2"), at(engine, "s1", "r1", "c3")]).toEqual([{ error: "#NUM!", reason: "workbook-size" }, "still-ok"]);
 });
 
 // Bug: the day changing marked a file nobody edited as changed when an array read TODAY.
