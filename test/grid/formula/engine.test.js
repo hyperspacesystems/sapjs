@@ -555,6 +555,32 @@ test("many lookups of one range read its cells a few times, not once per formula
   expect(reads).toBeLessThan(100 * n);
 });
 
+// Bug: ordering the formulas compared each one with every range on the tab, so four SUMIFS columns
+// over 5,000 rows took 38 seconds, most of it before the first one ran.
+test("many formulas that read one range load in about the time of plain ones", () => {
+  const n = 3000;
+  const timed = (f) => {
+    const wb = book(["s1", "Sheet", "A", tall(n, 6, (r) => [{ text: `k${r + 1}` }, number(r + 1), ...Array.from({ length: 4 }, () => formula(f(r + 1)))])]);
+    const engine = createEngine(wb);
+    const start = performance.now();
+    engine.load();
+    expect(at(engine, "s1", `r${n}`, "c6")).toBe(n);
+    return performance.now() - start;
+  };
+  timed((r) => `=B${r}`);
+  const plain = timed((r) => `=B${r}*1`);
+  expect(timed((r) => `=SUMIFS(B$1:B$${n},A$1:A$${n},A${r})`)).toBeLessThan(15 * plain);
+});
+
+// Guards: formulas that read one range share its place in the order. Bug: the ones outside the range
+// are marked circular with the one inside it.
+test("of two formulas that read the same range, only the one inside it is circular", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 3, 2, { "0,0": number(4), "1,0": formula("=SUM(A1:A3)"), "0,1": formula("=IFERROR(SUM(A1:A3),7)") })]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect([at(engine, "s1", "s1r2", "s1c1"), at(engine, "s1", "s1r1", "s1c2")]).toEqual([{ error: "#REF!", reason: "circular" }, 7]);
+});
+
 // Guards: the index lookups share is dropped once a result lands in the range it covers. The range
 // leaves out the array's own cell, so the lookups run once before the array fills it. Bug: they keep
 // answering from the blanks.

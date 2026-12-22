@@ -57,6 +57,18 @@ export const MAX_ARRAY_CELLS = 200000;
 const MAX_RECALC_TEXT = 8000000;
 export { MAX_RECALC_CELLS };
 
+// The first of `cells` ([row, ...], from the top down) at or below a row.
+function firstFrom(cells, row) {
+  let low = 0;
+  let high = cells.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (cells[middle][0] < row) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 const lettersIndex = (letters) => {
   let n = 0;
   for (const ch of letters) n = n * 26 + (ch.toUpperCase().charCodeAt(0) - 64);
@@ -660,17 +672,35 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     return index;
   }
 
+  // The ranges formulas read on a tab, those with the same box as one group, by the columns they
+  // cover: { columns: column -> groups, wide: groups over more than 64 columns }.
+  function readBoxes(sheet) {
+    const groups = new Map();
+    for (const { entry, i } of ranges.get(sheet) ?? []) {
+      const box = refBox(entry, i);
+      if (box === null || box.length === 0) continue;
+      const key = box.join();
+      if (!groups.has(key)) groups.set(key, { box, entries: [], taken: false });
+      groups.get(key).entries.push(entry);
+    }
+    const index = { columns: new Map(), wide: [] };
+    for (const group of groups.values()) {
+      const [, , left, right] = group.box;
+      if (right - left >= 64) index.wide.push(group);
+      else {
+        for (let c = left; c <= right; c++) {
+          if (!index.columns.has(c)) index.columns.set(c, []);
+          index.columns.get(c).push(group);
+        }
+      }
+    }
+    return index;
+  }
+
   // The formulas that read a changed cell, directly or through other formulas; OFFSET and INDIRECT
   // by the boxes they read when they last ran.
   function dirtyFrom(seeds) {
-    const boxes = new Map();
-    const itemBox = (item) => {
-      if (!boxes.has(item)) {
-        const box = refBox(item.entry, item.i);
-        boxes.set(item, box === null || box.length === 0 ? null : box);
-      }
-      return boxes.get(item);
-    };
+    const indexes = new Map();
     const dirty = new Set();
     const seen = new Set();
     const queue = [...seeds];
@@ -679,6 +709,17 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       if (dirty.has(entry)) return;
       dirty.add(entry);
       queue.push(entry.key);
+    };
+    // A group whose range holds a changed cell is taken once and leaves the list.
+    const takeGroups = (groups, r, c) => {
+      for (let k = groups.length - 1; k >= 0; k--) {
+        const { box, entries, taken } = groups[k];
+        if (!taken && !(r >= box[0] && r <= box[1] && c >= box[2] && c <= box[3])) continue;
+        if (!taken) entries.forEach(take);
+        groups[k].taken = true;
+        groups[k] = groups.at(-1);
+        groups.pop();
+      }
     };
     while (queue.length > 0) {
       const key = queue.pop();
@@ -692,10 +733,10 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       const r = f?.rowAt.get(row);
       const c = f?.colAt.get(col);
       if (r === undefined || c === undefined) continue;
-      for (const item of ranges.get(sheet) ?? []) {
-        const box = itemBox(item);
-        if (box !== null && r >= box[0] && r <= box[1] && c >= box[2] && c <= box[3]) take(item.entry);
-      }
+      if (!indexes.has(sheet)) indexes.set(sheet, readBoxes(sheet));
+      const { columns, wide } = indexes.get(sheet);
+      takeGroups(columns.get(c) ?? [], r, c);
+      takeGroups(wide, r, c);
       if (dynamics.size === 0) continue;
       found ??= foundIndex();
       for (const entry of found.get(`${sheet}\u0000${r >> 6}`) ?? []) if (holds(entry.found, sheet, r, c)) take(entry);
@@ -710,24 +751,32 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   function ordered(dirty) {
     const list = [...dirty];
     const at = new Map(list.map((entry, i) => [entry, i]));
-    const where = list.map((entry) => {
-      const f = frame.get(entry.sheet);
-      return [f.rowAt.get(entry.row), f.colAt.get(entry.col)];
-    });
-    const bySheet = new Map();
-    const byRow = new Map();
+    const columns = new Map();
     list.forEach((entry, i) => {
-      if (!bySheet.has(entry.sheet)) bySheet.set(entry.sheet, []);
-      bySheet.get(entry.sheet).push(i);
-      const row = `${entry.sheet}\u0000${where[i][0]}`;
-      if (!byRow.has(row)) byRow.set(row, []);
-      byRow.get(row).push(i);
+      const f = frame.get(entry.sheet);
+      const c = f.colAt.get(entry.col);
+      if (!columns.has(entry.sheet)) columns.set(entry.sheet, new Map());
+      const cols = columns.get(entry.sheet);
+      if (!cols.has(c)) cols.set(c, []);
+      cols.get(c).push([f.rowAt.get(entry.row), i]);
     });
+    for (const cols of columns.values()) for (const cells of cols.values()) cells.sort((a, b) => a[0] - b[0]);
     const reads = list.map(() => []);
     const self = new Set();
-    const edge = (i, target) => {
-      reads[i].push(target);
-      if (target === i) self.add(i);
+    // Formulas that read the same box share one node after the formulas' own, which reads the dirty
+    // formulas in it, so 5,000 SUMIFS of one column cost one list of it.
+    const boxes = new Map();
+    const readBox = (i, sheet, top, bottom, left, right) => {
+      const key = `${sheet}\u0000${top},${bottom},${left},${right}`;
+      if (!boxes.has(key)) {
+        const inside = [];
+        for (const [c, cells] of columns.get(sheet) ?? []) {
+          if (c < left || c > right) continue;
+          for (let k = firstFrom(cells, top); k < cells.length && cells[k][0] <= bottom; k++) inside.push(cells[k][1]);
+        }
+        boxes.set(key, inside.length === 0 ? null : reads.push(inside) - 1);
+      }
+      if (boxes.get(key) !== null) reads[i].push(boxes.get(key));
     };
     list.forEach((entry, i) => {
       entry.refs.forEach((ref, k) => {
@@ -735,28 +784,19 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
         if (ref.cell && !entry.stretch.has(k)) {
           if (ref.r0 === undefined || ref.c0 === undefined) return;
           const target = formulas.get(keyOf(ref.s, ref.r0, ref.c0));
-          if (target !== undefined && at.has(target)) edge(i, at.get(target));
+          if (target === undefined || !at.has(target)) return;
+          reads[i].push(at.get(target));
+          if (target === entry) self.add(i);
           return;
         }
         const box = refBox(entry, k);
-        if (box === null || box.length === 0) return;
-        for (const j of bySheet.get(ref.s) ?? []) {
-          const [r, c] = where[j];
-          if (r >= box[0] && r <= box[1] && c >= box[2] && c <= box[3]) edge(i, j);
-        }
+        if (box !== null && box.length > 0) readBox(i, ref.s, ...box);
       });
-      for (const [sheet, top, bottom, left, right] of entry.found) {
-        const all = bySheet.get(sheet) ?? [];
-        const near = bottom - top < all.length ? Array.from({ length: bottom - top + 1 }, (_, k) => byRow.get(`${sheet}\u0000${top + k}`) ?? []).flat() : all;
-        for (const j of near) {
-          const [r, c] = where[j];
-          if (r >= top && r <= bottom && c >= left && c <= right) edge(i, j);
-        }
-      }
+      for (const box of entry.found) readBox(i, ...box);
     });
-    const index = new Int32Array(list.length).fill(-1);
-    const low = new Int32Array(list.length);
-    const held = new Uint8Array(list.length);
+    const index = new Int32Array(reads.length).fill(-1);
+    const low = new Int32Array(reads.length);
+    const held = new Uint8Array(reads.length);
     const stack = [];
     const parts = [];
     let count = 0;
@@ -786,13 +826,16 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
         }
         if (low[v] !== index[v]) continue;
         const part = [];
+        let size = 0;
         let w;
         do {
           w = stack.pop();
           held[w] = 0;
-          part.push(list[w]);
+          size += 1;
+          if (w < list.length) part.push(list[w]);
         } while (w !== v);
-        parts.push({ entries: part, cycle: part.length > 1 || self.has(v) });
+        // One formula with a box is a formula inside a range it reads.
+        if (part.length > 0) parts.push({ entries: part, cycle: size > 1 || self.has(v) });
       }
     }
     return parts;
