@@ -6,11 +6,10 @@
 // sheet loads only when a formula calls one of them.
 
 import { RE2JS } from "re2js";
-import { arrayOf, error, isError, isRange, single } from "./values.js";
+import { MAX_TEXT, arrayOf, error, isError, isRange, single, tooLong } from "./values.js";
 
-// The longest pattern a function reads, and the longest text it reads or builds.
+// The longest pattern a function reads.
 const MAX_PATTERN = 500;
-const MAX_TEXT = 50000;
 
 function textArg(value) {
   if (isError(value)) return value;
@@ -59,7 +58,7 @@ function replace(subject, pattern, replacement) {
   if (isError(text)) return text;
   const count = pattern.groupCount();
   const out = pattern.matcher(subject).replaceAll((...parts) => text.replace(/\$(\d)/g, (whole, digit) => (Number(digit) <= count ? parts[Number(digit)] ?? "" : whole)));
-  return out.length > MAX_TEXT ? error("#VALUE!") : out;
+  return tooLong(out.length) ?? out;
 }
 
 export const REGEX = [

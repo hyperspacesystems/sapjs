@@ -34,6 +34,19 @@ const DATA = {
 
 // [formula, the value Google Sheets gives]. An error is its code.
 const CASES = [
+  ['=COUNTIF(A1:A6,">$15")', 2],
+  ['=COUNTIF(C1:C6,">250%")', 4],
+  ['=SUMIF(C1:C6,">=1/2/1900")', 18],
+  ['=SUMIFS(C1:C6,A1:A6,">$15")', 8],
+  ['=COUNTIFS(A1:A6,">$15",C1:C6,"<3")', 1],
+  ['=AVERAGEIFS(C1:C6,A1:A6,">$15")', 4],
+  ['=MAXIFS(C1:C6,A1:A6,"<$25")', 2],
+  ['=MINIFS(C1:C6,A1:A6,">$15")', 2],
+  ['=SUMPRODUCT((C1:C6>3)*C1:C6)', 15],
+  ['=SUMPRODUCT(--(B1:B6="apple"),C1:C6)', 1],
+  ['=SEARCH("b*d","abcd")', 2],
+  ['=SEARCH("~*b",B6)', 2],
+  ['=MONTH("5/12/2026")', 5],
   ['=SUMIF(Nope!A1:A3, "x")', "#REF!"],
   ['=COUNTIF(Nope!A1:A3, "x")', "#REF!"],
   ["=COUNTBLANK(Nope!A1:A3)", "#REF!"],
@@ -190,4 +203,37 @@ test("text functions count an emoji as one character", () => {
   expect(run("MID", "a🟢b", 3, 1)).toBe("b");
   expect(run("FIND", "b", "a🟢b")).toBe(3);
   expect(run("COUNTIF", "🟢", "?")).toBe(1);
+});
+
+// Bug: a few chained SUBSTITUTE formulas asked for more memory than the room server has, which
+// ended its process.
+test("a formula that would make more than 50,000 characters is #VALUE!", () => {
+  const run = (name, ...args) => lookupFunction(name).run(args, {});
+  const long = "x".repeat(40000);
+  const tooLong = { error: "#VALUE!" };
+  expect(run("SUBSTITUTE", long, "x", "xx")).toEqual(tooLong);
+  expect(run("SUBSTITUTE", long, "x", long, 1)).toEqual(tooLong);
+  expect(run("REPLACE", long, 1, 1, long)).toEqual(tooLong);
+  expect(run("CONCATENATE", long, long)).toEqual(tooLong);
+  expect(run("TEXTJOIN", long, false, "a", "b", "c")).toEqual(tooLong);
+  expect(run("REPLACE", long, 1, 40000, "y".repeat(50000))).toHaveLength(50000);
+  expect(run("SUBSTITUTE", long, "x", "")).toBe("");
+});
+
+// Bug: each star doubled the ways to divide the text, so a criterion with a few stars held the page
+// or the room server for minutes.
+test("a criterion with many stars answers at once", () => {
+  const run = (name, ...args) => lookupFunction(name).run(args, {});
+  const stars = "*a".repeat(25);
+  expect(run("COUNTIF", "a".repeat(80), `${stars}*b`)).toBe(0);
+  expect(run("COUNTIF", `${"a".repeat(80)}b`, `${stars}*b`)).toBe(1);
+  expect(run("SEARCH", `${stars}*b`, "a".repeat(80))).toEqual({ error: "#VALUE!" });
+});
+
+test("a wildcard criterion matches without case, and ~ takes the next character as it is", () => {
+  const count = (text, pattern) => lookupFunction("COUNTIF").run([text, pattern], {});
+  const matches = [["aXXb1c", "a*b?c"], ["AB2C", "a*b?c"], ["a*b", "a~*b"], ["why?", "*~?"], ["Straße", "stra?e"], ["ab", "ab*"], ["abab", "*ab"]];
+  const misses = [["ab", "a*b?c"], ["axb", "a~*b"], ["why", "*~?"], ["a", "a*a"], ["abc", "*b"]];
+  expect(matches.filter(([text, pattern]) => count(text, pattern) !== 1)).toEqual([]);
+  expect(misses.filter(([text, pattern]) => count(text, pattern) !== 0)).toEqual([]);
 });

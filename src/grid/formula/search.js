@@ -34,7 +34,7 @@ const lines = new WeakMap();
 // { values, lifted: true }; outside a lifted call, where one scan costs less than an index, the
 // values as { values }. A refused read is the budget's #NUM!.
 export function lineOf(range, tag, read, ctx) {
-  if (ctx?.lifted !== true) return { values: read() };
+  if (ctx?.lifted !== true) return ctx?.shared?.(range, tag, read) ?? { values: read() };
   let tags = lines.get(range);
   if (tags === undefined) lines.set(range, (tags = new Map()));
   let line = tags.get(tag);
@@ -78,13 +78,13 @@ export function placesOf(line, name, keys, key, test, ctx, { first = false, last
     found.push(k);
     if (first || last) break;
   }
-  return spent(ctx, tried) ? found : OVER;
+  return line.free === true || spent(ctx, tried) ? found : OVER;
 }
 
 // The places of a line's values that pass `test`, in order, with the scan paid for when the line
 // was read for a lifted call.
 export function scanned(line, test, ctx, { first = false, last = false } = {}) {
-  if (line.lifted === true && !spent(ctx, line.values.length)) return OVER;
+  if (line.lifted === true && line.free !== true && !spent(ctx, line.values.length)) return OVER;
   const found = [];
   const { values } = line;
   for (let n = 0; n < values.length; n++) {

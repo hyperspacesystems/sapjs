@@ -137,3 +137,26 @@ test("regionFor names the browser language's launch region, then the first one w
   expect(["de-AT", "de-CH", "es-MX", "pt-PT", "pt", "fr-CA", "it-CH", "nl-BE", "en-IN", "en-ZA", "en-Latn-AU", "de_at"].map(regionFor)).toEqual(["de", "de", "es", "pt-BR", "pt-BR", "fr", "it", "nl", "en-GB", "en-GB", "en-AU", "de"]);
   expect(["ja", "zh-Hans-CN", "", null, 7].map(regionFor)).toEqual(["en-US", "en-US", "en-US", "en-US", "en-US"]);
 });
+
+// Bug: a German CSV lost currency marks and decimals ("2.200,00 €" became 2200) and put an
+// apostrophe before text such as "12,5".
+test("a German file's CSV holds the text on screen and imports back as the same values", () => {
+  const { grid } = page("de");
+  grid.set("A2", "2.200,00 €");
+  grid.set("A3", "14.3.2026");
+  grid.set("A4", "'12,5");
+  const csv = grid.toDelimited("A2:A4");
+  expect(csv).toBe("2.200,00 €\r\n14.03.2026\r\n12,5");
+  expect(grid.toDelimited("A2:B2", { values: "raw" })).toBe("2200;");
+  const target = page("de").grid;
+  target.importDelimited(csv, "A2", { types: ["auto"] });
+  expect([target.get("A2"), target.get("A3")]).toEqual([2200, 46095]);
+});
+
+// Guards: a page reads a typed number or date as the cell editor would, in the file's region.
+test("readNumber gives the number a person typing the text would get, or null", () => {
+  const german = page("de").grid;
+  expect([german.readNumber("1.234,5"), german.readNumber("14.3.2026"), german.readNumber("5,00 €"), german.readNumber("x"), german.readNumber("")]).toEqual([1234.5, 46095, 5, null, null]);
+  const us = page().grid;
+  expect([us.readNumber("30%"), us.readNumber("$1,200"), us.readNumber("1/1/2026")]).toEqual([0.3, 1200, 46023]);
+});

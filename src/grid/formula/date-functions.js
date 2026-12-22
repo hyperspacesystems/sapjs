@@ -5,20 +5,20 @@ import { parseInput } from "../input.js";
 import { neutralInput } from "../locale-text.js";
 import { localeOf } from "../locales.js";
 import { MAX_SERIAL, civil, serial } from "../dates.js";
+import { typedNumber } from "./typed-number.js";
 import { asRange, error, isBlank, isError, single, toNumber } from "./values.js";
 
 // A serial day from an argument: its whole days, or #VALUE! for a text that is no date, #NUM! for
 // one before day 0.
-function day(value) {
+function day(value, ctx) {
   value = single(value);
   if (isError(value)) return value;
   if (isBlank(value)) return 0;
   if (typeof value === "boolean") return error("#VALUE!");
   let number = value;
   if (typeof value === "string") {
-    const read = parseInput(value).content;
-    if (typeof read !== "number") return error("#VALUE!");
-    number = read;
+    number = typedNumber(value, ctx?.locale, ctx?.now ? Math.floor(ctx.now()) : undefined);
+    if (number === null) return error("#VALUE!");
   }
   number = Math.floor(number);
   return number < 0 || number > MAX_SERIAL ? error("#NUM!") : number;
@@ -34,7 +34,7 @@ const call = (min, max, reads, body) => ({
     if (args.length < min || args.length > max) return error("#N/A");
     const values = [];
     for (let i = 0; i < args.length; i++) {
-      const value = reads[i](args[i]);
+      const value = reads[i](args[i], ctx);
       if (isError(value)) return value;
       values.push(value);
     }
@@ -72,13 +72,13 @@ const weekday = (n) => (n + 6) % 7;
 
 const workday = (n) => weekday(n) !== 0 && weekday(n) !== 6;
 
-function holidays(arg) {
+function holidays(arg, ctx) {
   const out = new Set();
   if (arg === undefined) return out;
   let failure = null;
   asRange(arg).forEach((value) => {
     if (failure !== null || isBlank(value)) return;
-    const n = day(value);
+    const n = day(value, ctx);
     if (isError(n)) failure = n;
     else out.add(n);
   });
@@ -159,16 +159,16 @@ export const DATE_FUNCTIONS = [
     const read = typeof local === "string" ? parseInput(local).content : null;
     return typeof read === "number" ? Math.floor(read) : error("#VALUE!");
   })],
-  ["NETWORKDAYS", call(2, 3, [day, day, (arg) => arg], ([start, end, extra]) => {
-    const skip = holidays(extra);
+  ["NETWORKDAYS", call(2, 3, [day, day, (arg) => arg], ([start, end, extra], ctx) => {
+    const skip = holidays(extra, ctx);
     if (isError(skip)) return skip;
     const step = start <= end ? 1 : -1;
     let total = 0;
     for (let n = start; step > 0 ? n <= end : n >= end; n += step) if (workday(n) && !skip.has(n)) total += step;
     return total;
   })],
-  ["WORKDAY", call(2, 3, [day, whole, (arg) => arg], ([start, days, extra]) => {
-    const skip = holidays(extra);
+  ["WORKDAY", call(2, 3, [day, whole, (arg) => arg], ([start, days, extra], ctx) => {
+    const skip = holidays(extra, ctx);
     if (isError(skip)) return skip;
     const step = days >= 0 ? 1 : -1;
     let n = start;

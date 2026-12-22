@@ -3,10 +3,8 @@
 
 import { clock } from "../dates.js";
 import { numberArgs } from "./args.js";
-import { error, isError, isRange, single, toNumber, toText } from "./values.js";
+import { error, isError, isRange, single, toNumber, toText, tooLong } from "./values.js";
 
-// The longest text a function builds.
-const MAX_TEXT = 50000;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 const one = (count, body) => ({
@@ -93,7 +91,7 @@ export const EVERYDAY = [
     const number = toNumber(times);
     if (isError(number)) return number;
     const count = Math.trunc(number);
-    return count < 0 || unit.length * count > MAX_TEXT ? error("#VALUE!") : unit.repeat(count);
+    return count < 0 ? error("#VALUE!") : tooLong(unit.length * count) ?? unit.repeat(count);
   })],
   ["NUMBERVALUE", { run: numberValue }],
   ["ISLOGICAL", one(1, (value) => typeof value === "boolean")],

@@ -5,6 +5,15 @@
 
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
+// A character as a match without case compares it: the lower case of its upper case, so "ſ" and "s",
+// "ẞ" and "ß", and a final "ς" and "σ" fall together.
+export const foldChar = (ch) => {
+  if (ch <= "\x7f") return ch.toLowerCase();
+  if (ch === "ı") return ch;
+  const upper = ch.toUpperCase();
+  return [...upper].length === 1 ? upper.toLowerCase() : ch.toLowerCase();
+};
+
 export const ERRORS = ["#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#ERROR!"];
 
 export const error = (code, reason) => (reason === undefined ? { error: code } : { error: code, reason });
@@ -95,6 +104,11 @@ export const finite = (value) => (typeof value === "number" && !Number.isFinite(
 // =0.1+0.2-0.3.
 const cancel = (out, a, b) => (out !== 0 && Math.abs(out) < Math.max(Math.abs(a), Math.abs(b)) * 1e-15 ? 0 : out);
 
+// The longest text a formula may make, as in Sheets: checked before the text is built, because a few
+// chained SUBSTITUTE calls otherwise ask for more memory than the process has, which ends it.
+export const MAX_TEXT = 50000;
+export const tooLong = (length) => (length > MAX_TEXT ? error("#VALUE!") : null);
+
 function arithmetic(op, left, right) {
   const a = toNumber(left);
   if (isError(a)) return a;
@@ -121,7 +135,7 @@ function concatenate(left, right) {
   if (isError(a)) return a;
   const b = toText(right);
   if (isError(b)) return b;
-  return a + b;
+  return tooLong(a.length + b.length) ?? a + b;
 }
 
 function comparison(op, left, right) {
@@ -197,17 +211,64 @@ export const asRange = (value) =>
   isRange(value) ? value : { isRange: true, height: 1, width: 1, innerHeight: 1, innerWidth: 1, outside: 0, get: () => value, forEach: (visit) => visit(value, 0, 0) };
 
 // Wildcards in a criterion or a SEARCH: * any run, ? one character, ~ takes the next one as it is.
-// The pattern's regular expression source, unanchored.
-export function wildcardSource(pattern) {
-  let source = "";
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    if (ch === "~" && i + 1 < pattern.length) source += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    else if (ch === "*") source += "[\\s\\S]*";
-    else if (ch === "?") source += "[\\s\\S]";
-    else source += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The pattern as the pieces between its stars, each a list of folded characters with null for ?.
+function piecesOf(pattern) {
+  const pieces = [[]];
+  const chars = Array.from(pattern);
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === "~" && i + 1 < chars.length) pieces.at(-1).push(foldChar(chars[++i]));
+    else if (chars[i] === "*") pieces.push([]);
+    else pieces.at(-1).push(chars[i] === "?" ? null : foldChar(chars[i]));
   }
-  return source;
+  return pieces;
 }
 
-export const wildcard = (pattern) => new RegExp(`^${wildcardSource(pattern)}$`, "iu");
+function sits(piece, text, at) {
+  if (at < 0 || at + piece.length > text.length) return false;
+  for (let k = 0; k < piece.length; k++) if (piece[k] !== null && piece[k] !== text[at + k]) return false;
+  return true;
+}
+
+function next(piece, text, from, end) {
+  for (let at = from; at + piece.length <= end; at++) if (sits(piece, text, at)) return at;
+  return -1;
+}
+
+// The first place at or after `from` where the pattern matches, in characters, or -1. Each piece
+// takes its first place after the one before it, so the work grows with the text, never with the
+// ways its stars could divide it.
+export function wildcardAt(pattern, text, from = 0) {
+  const [first, ...rest] = piecesOf(pattern);
+  const chars = Array.from(text, foldChar);
+  const start = next(first, chars, from, chars.length);
+  if (start === -1) return -1;
+  let at = start + first.length;
+  for (const piece of rest) {
+    at = next(piece, chars, at, chars.length);
+    if (at === -1) return -1;
+    at += piece.length;
+  }
+  return start;
+}
+
+// A test of whole texts against a pattern.
+export function wildcard(pattern) {
+  const pieces = piecesOf(pattern);
+  const first = pieces[0];
+  const last = pieces.at(-1);
+  return {
+    test(value) {
+      const text = Array.from(value, foldChar);
+      if (pieces.length === 1) return text.length === first.length && sits(first, text, 0);
+      if (!sits(first, text, 0)) return false;
+      const end = text.length - last.length;
+      let at = first.length;
+      for (const piece of pieces.slice(1, -1)) {
+        at = next(piece, text, at, end);
+        if (at === -1) return false;
+        at += piece.length;
+      }
+      return at <= end && sits(last, text, end);
+    },
+  };
+}

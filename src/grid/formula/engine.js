@@ -8,7 +8,7 @@
 // cell as the codec stores it (`{ f, text, v?, n?, t? }`, an error as its code's text) through
 // `write`, a write that is not an edit, and only when the stored parts change.
 
-import { SUBTOTAL_NAMES, isAddedFunction, lookupFunction, onFunctionsAdded } from "./functions.js";
+import { SUBTOTAL_NAMES, isAddedFunction, lookupFunction, onFunctionsAdded, subtotalName } from "./functions.js";
 import { systemNow, systemRandom } from "./clock.js";
 import { cellValue, shown, typed } from "../codec/value.js";
 import { derive as defaultDerive, effectiveFmt, regionDerive, waitsForFormatter } from "../content.js";
@@ -25,7 +25,11 @@ import { ERRORS, error, isError, isRange, sameValue, single } from "./values.js"
 const keyOf = (sheet, row, col) => `${sheet}\u0000${row}\u0000${col}`;
 const RESULT_FIELDS = ["f", "text", "v", "n", "t"];
 // The functions whose result depends on the file's region: they draw or read text in it.
-const REGIONAL = ["TEXT", "VALUE", "DATEVALUE", "HOUR", "MINUTE", "SECOND", "TIMEVALUE", "SPLIT"];
+const REGIONAL = new Set([
+  ...["TEXT", "VALUE", "DATEVALUE", "HOUR", "MINUTE", "SECOND", "TIMEVALUE", "SPLIT"],
+  ...["YEAR", "MONTH", "DAY", "WEEKDAY", "WEEKNUM", "EDATE", "EOMONTH", "DATEDIF", "DAYS", "NETWORKDAYS", "WORKDAY"],
+  ...["COUNTIF", "COUNTIFS", "SUMIF", "SUMIFS", "AVERAGEIF", "AVERAGEIFS", "MAXIFS", "MINIFS"],
+]);
 const PLACE = /\b(?:ROW|COLUMN)\s*\(/i;
 
 // The serial a text names when a person types it into a cell in this region as a date, a time or
@@ -48,6 +52,9 @@ const RESHAPING = new Set(["insert", "delete", "move"]);
 const SPILL_PASSES = 10;
 // An array of more cells than this shows #NUM! instead of filling a tab no page could draw.
 export const MAX_ARRAY_CELLS = 200000;
+// The text one recalculation may make: 5,000 cells of 49,000 characters each, all within the limit
+// for one cell, would be a file of 245 MB.
+const MAX_RECALC_TEXT = 8000000;
 export { MAX_RECALC_CELLS };
 
 const lettersIndex = (letters) => {
@@ -127,6 +134,27 @@ function callsDynamic(parsed) {
   return walk(parsed.ast);
 }
 
+// The functions a parse's SUBTOTAL calls run: the ones their codes name, or every one when a code is
+// not written as a number, so SUBTOTAL(9, ...) never waits for the pack that brings STDEV and VAR.
+function subtotalNames(parsed) {
+  const names = new Set();
+  const walk = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (node.type === "call") {
+      if (node.name.toUpperCase() === "SUBTOTAL") {
+        const code = node.args[0];
+        if (code?.type === "num") names.add(subtotalName(code.value) ?? "SUBTOTAL");
+        else SUBTOTAL_NAMES.forEach((name) => names.add(name));
+      }
+      node.args.forEach(walk);
+      return;
+    }
+    [node.arg, node.left, node.right].forEach(walk);
+  };
+  if (parsed !== null) walk(parsed.ast);
+  return [...names];
+}
+
 // The upper-case names a parse calls.
 function callsOf(parsed) {
   const names = new Set();
@@ -170,6 +198,41 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   const blocked = new Set();
   // The cells this recalculation's arrays have built: `spend` takes more, or refuses.
   let spent = 0;
+  // The characters its results hold: `fits` counts a result, and is false past MAX_RECALC_TEXT.
+  let made = 0;
+  const fits = (value) => {
+    if (typeof value === "string") made += value.length;
+    return made <= MAX_RECALC_TEXT;
+  };
+  // The searched ranges of this recalculation, kept from their second reader on: every VLOOKUP and
+  // COUNTIF down a column reads one list and one index instead of scanning the range again. A result
+  // written into a range's columns after it was kept makes its readers scan as before.
+  const lines = new Map();
+  const stamps = new Map();
+  const wrote = (sheet, col) => stamps.set(`${sheet}\u0000${col}`, (stamps.get(`${sheet}\u0000${col}`) ?? 0) + 1);
+  const stamp = (range) => {
+    let sum = 0;
+    const { cols } = frame.get(range.sheet);
+    for (let j = 0; j < range.innerWidth; j++) sum += stamps.get(`${range.sheet}\u0000${cols[range.left + j]}`) ?? 0;
+    return sum;
+  };
+  const shared = (range, tag, read) => {
+    if (range.sheet === undefined || range.height * range.width < 64) return null;
+    const key = `${range.sheet}\u0000${range.top},${range.left},${range.height},${range.width}\u0000${tag}`;
+    const current = stamp(range);
+    const held = lines.get(key);
+    if (held === undefined || held.stamp !== current) {
+      lines.set(key, { stamp: current, spoiled: held !== undefined, line: null });
+      return null;
+    }
+    if (held.spoiled) return null;
+    if (held.line === null) {
+      const values = read();
+      held.line = values === null ? { values } : { values, lifted: true, free: true, indexes: new Map() };
+    }
+    return held.line;
+  };
+  let ranOn = Math.floor(now());
   const spend = (cells) => {
     if (spent + cells > MAX_RECALC_CELLS) return false;
     spent += cells;
@@ -237,6 +300,8 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       top,
       left,
       get: (i, j) => (i < height && j < width ? valueAt(sheet, top + i, left + j) : null),
+      // Whether the row is hidden by hand, which SUBTOTAL(109, ...) leaves out.
+      hiddenRow: (i) => i < innerHeight && tabs.get(sheet).backing.rows()[top + i]?.hidden === true,
       // Whether the place holds a formula that calls SUBTOTAL, which SUBTOTAL leaves out.
       subtotal: (i, j) => {
         if (i >= innerHeight || j >= innerWidth) return false;
@@ -374,7 +439,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     entry.found = [];
     entry.calls = callsOf(entry.parsed);
     // The names whose arrival changes the result: a SUBTOTAL call also reads its codes' functions.
-    entry.hears = entry.calls.includes("SUBTOTAL") ? [...entry.calls, ...SUBTOTAL_NAMES] : entry.calls;
+    entry.hears = entry.calls.includes("SUBTOTAL") ? [...entry.calls, ...subtotalNames(entry.parsed)] : entry.calls;
     entry.subtotal = entry.parsed !== null && /\bSUBTOTAL\s*\(/i.test(f);
     // A reference written with a tab name binds by that name, so a tab insert, delete or rename can
     // change what it names even when its text stays the same (an undo out of order leaves such text).
@@ -763,6 +828,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       locale: region,
       time: (text) => typedTime(text, region),
       spend,
+      shared,
     };
     let value;
     try {
@@ -774,7 +840,8 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
           const cell = single(value.get(i, j));
           return cell === undefined || isRange(cell) ? null : typeof cell === "number" && !Number.isFinite(cell) ? error("#NUM!") : cell;
         };
-        return { matrix: Array.from({ length: value.height }, (_, i) => Array.from({ length: value.width }, (_, j) => one(i, j))) };
+        const matrix = Array.from({ length: value.height }, (_, i) => Array.from({ length: value.width }, (_, j) => one(i, j)));
+        return matrix.every((row) => row.every(fits)) ? { matrix } : error("#NUM!", "workbook-size");
       }
       value = single(value);
     } catch (err) {
@@ -785,7 +852,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     }
     if (value === undefined || isRange(value)) return value === undefined ? null : error("#VALUE!");
     if (typeof value === "number" && !Number.isFinite(value)) return error("#NUM!");
-    return value;
+    return fits(value) ? value : error("#NUM!", "workbook-size");
   }
 
   // The cell's stored parts for a result, the cell's format fields kept.
@@ -854,6 +921,9 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   function recalc(seeds, kept = [], own = null) {
     const done = new Set();
     spent = 0;
+    made = 0;
+    lines.clear();
+    stamps.clear();
     let queue = [...seeds, ...freed];
     for (let pass = 0; pass < SPILL_PASSES && queue.length > 0; pass++) {
       const changed = [];
@@ -863,7 +933,10 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
           const before = entry.found;
           if (cycle && entry.dynamic && !final) evaluate(entry);
           const value = cycle || final ? error("#REF!", "circular") : loading ? loaded(entry) : evaluate(entry);
+          const from = changed.length;
           results.set(entry.key, claim(entry, value, changed));
+          wrote(entry.sheet, entry.col);
+          for (let k = from; k < changed.length; k++) wrote(...changed[k].split("\u0000").filter((_, at) => at !== 1));
           // OFFSET or INDIRECT that read other cells than the order knew may have run before a
           // formula it reads, or be in a cycle no more: another pass orders it by what it reads now.
           if (!sameBoxes(before, entry.found)) changed.push(entry.key);
@@ -1049,12 +1122,14 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     // content.js leaves to the engine, and draws every other result in the new region: a coworker's
     // change reaches a page without the step's own redraw.
     if (regionMoved()) {
-      for (const entry of formulas.values()) if (entry.calls.some((name) => REGIONAL.includes(name))) seeds.push(entry.key);
+      for (const entry of formulas.values()) if (entry.calls.some((name) => REGIONAL.has(name))) seeds.push(entry.key);
       for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
       kept.push(...formulas.values());
     }
     if (reframed) for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
     if (reframed) for (const entry of dynamics) seeds.push(entry.key);
+    const shownMoved = new Set(changed.rows.filter((change) => change.kind === "hidden").map((change) => change.sheet));
+    if (shownMoved.size > 0) for (const entry of formulas.values()) if (entry.subtotal && entry.refs.some((ref) => shownMoved.has(ref.s))) seeds.push(entry.key);
     for (const { sheet, row, col } of changed.cells) {
       const tab = tabs.get(sheet);
       const key = keyOf(sheet, row, col);
@@ -1139,6 +1214,14 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     on,
     // A formula cell's result (an error as `{ error }`), or undefined for a cell with no formula.
     result: resultOf,
+    // Computes TODAY and NOW again when the day has changed since they last ran.
+    refreshDay() {
+      const day = Math.floor(now());
+      if (day === ranOn) return false;
+      ranOn = day;
+      again([...formulas.values()].filter((entry) => entry.calls.includes("TODAY") || entry.calls.includes("NOW")));
+      return true;
+    },
     // The array a cell belongs to, as its home cell's ids and the array's size, or null: a filled
     // cell, or a home whose array fills cells now.
     // The array a cell is the home of (filled or blocked) or a filled cell of, or null.

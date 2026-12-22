@@ -6,7 +6,7 @@ import { parseInput } from "../input.js";
 import { neutralInput } from "../locale-text.js";
 import { localeOf, shownOf } from "../locales.js";
 import { civil, clock } from "../dates.js";
-import { error, isBlank, isError, isRange, single, toBool, toNumber, toText, wildcardSource } from "./values.js";
+import { error, isBlank, isError, isRange, single, toBool, toNumber, toText, tooLong, wildcardAt } from "./values.js";
 
 const text = (value) => toText(single(value));
 
@@ -37,11 +37,22 @@ function each(args, visit) {
 }
 
 function joined(args) {
-  let out = "";
+  return joinedWith(args, "", () => true);
+}
+
+// The values `takes` keeps, as one text, or #VALUE! as soon as it would be too long.
+function joinedWith(args, delimiter, takes) {
+  const parts = [];
+  let length = 0;
+  let long = null;
   const failure = each(args, (value) => {
-    out += toText(value);
+    if (long !== null || !takes(value)) return;
+    const part = toText(value);
+    length += part.length + (parts.length > 0 ? delimiter.length : 0);
+    long = tooLong(length);
+    parts.push(part);
   });
-  return failure ?? out;
+  return failure ?? long ?? parts.join(delimiter);
 }
 
 // Arguments read with `read`, the first error returned instead of calling `body`.
@@ -131,12 +142,12 @@ function textOf(value, fmt, locale) {
 function find(needle, hay, start, folded) {
   const list = chars(hay);
   if (start < 1 || start > list.length + 1) return error("#VALUE!");
-  const pattern = folded ? new RegExp(`^${wildcardSource(needle)}`, "iu") : null;
-  for (let k = start - 1; k <= list.length; k++) {
-    const rest = list.slice(k).join("");
-    if (folded ? pattern.test(rest) : rest.startsWith(needle)) return k + 1;
+  if (folded) {
+    const at = wildcardAt(needle, hay, start - 1);
+    return at === -1 ? error("#VALUE!") : at + 1;
   }
-  return error("#VALUE!");
+  const at = hay.indexOf(needle, list.slice(0, start - 1).join("").length);
+  return at === -1 ? error("#VALUE!") : chars(hay.slice(0, at)).length + 1;
 }
 
 const word = /\p{L}/u;
@@ -150,12 +161,7 @@ export const TEXT_FUNCTIONS = [
     if (isError(delimiter)) return delimiter;
     const skip = toBool(single(args[1]));
     if (isError(skip)) return skip;
-    const parts = [];
-    const failure = each(args.slice(2), (value) => {
-      if (skip && (isBlank(value) || value === "")) return;
-      parts.push(toText(value));
-    });
-    return failure ?? parts.join(delimiter);
+    return joinedWith(args.slice(2), delimiter, (value) => !(skip && (isBlank(value) || value === "")));
   } }],
   ["LEFT", call(1, 2, [text, count], (s, n = 1) => (n < 0 ? error("#VALUE!") : slice(s, 0, n)))],
   ["RIGHT", call(1, 2, [text, count], (s, n = 1) => (n < 0 ? error("#VALUE!") : n === 0 ? "" : slice(s, -n)))],
@@ -167,18 +173,27 @@ export const TEXT_FUNCTIONS = [
   ["PROPER", call(1, 1, [text], (s) => [...s.toLowerCase()].map((ch, k, all) => (k === 0 || !word.test(all[k - 1]) ? ch.toUpperCase() : ch)).join(""))],
   ["SUBSTITUTE", call(3, 4, [text, text, text, count], (s, from, to, nth) => {
     if (from === "") return s;
-    if (nth === undefined) return s.split(from).join(to);
+    if (nth === undefined) {
+      let count = 0;
+      for (let at = s.indexOf(from); at !== -1; at = s.indexOf(from, at + from.length)) count += 1;
+      return tooLong(s.length + count * (to.length - from.length)) ?? s.split(from).join(to);
+    }
     if (nth < 1) return error("#VALUE!");
     let at = -1;
     for (let k = 0; k < nth; k++) {
       at = s.indexOf(from, at + 1);
       if (at === -1) return s;
     }
-    return s.slice(0, at) + to + s.slice(at + from.length);
+    return tooLong(s.length + to.length - from.length) ?? s.slice(0, at) + to + s.slice(at + from.length);
   })],
   ["FIND", call(2, 3, [text, text, count], (needle, hay, start = 1) => find(needle, hay, start, false))],
   ["SEARCH", call(2, 3, [text, text, count], (needle, hay, start = 1) => find(needle, hay, start, true))],
-  ["REPLACE", call(4, 4, [text, count, count, text], (s, start, n, by) => (start < 1 || n < 0 ? error("#VALUE!") : slice(s, 0, start - 1) + by + slice(s, start - 1 + n)))],
+  ["REPLACE", call(4, 4, [text, count, count, text], (s, start, n, by) => {
+    if (start < 1 || n < 0) return error("#VALUE!");
+    const head = slice(s, 0, start - 1);
+    const tail = slice(s, start - 1 + n);
+    return tooLong(head.length + by.length + tail.length) ?? head + by + tail;
+  })],
   ["TEXT", regional(2, 2, [single, text], (value, fmt, locale) => textOf(value, fmt, locale))],
   // A text reads as a person typing it into a cell would: "1,234", "12%", "$1,000", a date.
   ["VALUE", regional(1, 1, [single], (value, locale) => {

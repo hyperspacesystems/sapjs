@@ -13,6 +13,7 @@ import { LOOKUP_FUNCTIONS } from "./lookup.js";
 import { TEXT_FUNCTIONS } from "./text-functions.js";
 import { refused } from "./lift.js";
 import { keyOf, lineOf, placesOf, scanned } from "./search.js";
+import { typedNumber } from "./typed-number.js";
 import { clean, eachNumber, fixed, numberArgs, numbers } from "./args.js";
 import { ERRORS, arrayOf, asRange, compare, error, isBlank, wildcard, isError, isRange, single, toBool, toNumber } from "./values.js";
 
@@ -30,11 +31,19 @@ function roundTo(x, digits, mode) {
 
 const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
+// The number a criterion's text names, or null. A plain number reads the same in every region,
+// because joining a number to a text (">"&B1) writes it with a dot.
+function criterionNumber(text, ctx) {
+  const plain = text.trim();
+  if (plain === "") return null;
+  return NUMERIC.test(plain) ? Number(plain) : typedNumber(plain, ctx?.locale, ctx?.now ? Math.floor(ctx.now()) : undefined);
+}
+
 // A criterion of SUMIF and its kin, as a test of one cell's value. A number or a boolean matches
-// that value. A text may start with = <> < > <= >=; the rest is a number, TRUE or FALSE, or a text
-// that = and <> match with wildcards and without case. "" and "=" match a blank cell, "<>" a cell
-// that is not blank.
-function criterion(raw) {
+// that value. A text may start with = <> < > <= >=; the rest is a number as a person would type it
+// (30%, $15, 2/1/2026), TRUE or FALSE, or a text that = and <> match with wildcards and without
+// case. "" and "=" match a blank cell, "<>" a cell that is not blank.
+function criterion(raw, ctx) {
   raw = single(raw);
   if (isError(raw)) return raw;
   // A number matches the number and text that reads as it ("007" for 7); text that reads as a
@@ -45,7 +54,7 @@ function criterion(raw) {
   const text = isBlank(raw) ? "" : raw;
   const op = /^(<=|>=|<>|<|>|=)/.exec(text)?.[0] ?? "";
   const rest = text.slice(op.length);
-  const operand = NUMERIC.test(rest.trim()) ? Number(rest.trim()) : rest.toUpperCase() === "TRUE" ? true : rest.toUpperCase() === "FALSE" ? false : rest;
+  const operand = criterionNumber(rest, ctx) ?? (rest.toUpperCase() === "TRUE" ? true : rest.toUpperCase() === "FALSE" ? false : rest);
   if (op === "" || op === "=" || op === "<>") {
     let equal;
     // A criterion naming an error code matches the cells holding that error.
@@ -68,14 +77,15 @@ function criterion(raw) {
 
 // The key a criterion's matches are indexed under (search.js), or undefined when it needs a scan:
 // an operator other than "=", a wildcard, a blank or an error code.
-function criterionKey(raw) {
+function criterionKey(raw, ctx) {
   raw = single(raw);
   if (typeof raw === "number" || typeof raw === "boolean") return keyOf(raw);
   if (typeof raw !== "string") return undefined;
   const op = /^(<=|>=|<>|<|>|=)/.exec(raw)?.[0] ?? "";
   const rest = raw.slice(op.length);
   if ((op !== "" && op !== "=") || rest === "" || ERRORS.includes(rest.toUpperCase()) || /[*?~]/.test(rest)) return undefined;
-  if (NUMERIC.test(rest.trim())) return keyOf(Number(rest.trim()));
+  const number = criterionNumber(rest, ctx);
+  if (number !== null) return NUMERIC.test(rest.trim()) ? keyOf(number) : undefined;
   const upper = rest.toUpperCase();
   return upper === "TRUE" || upper === "FALSE" ? upper === "TRUE" : keyOf(rest);
 }
@@ -90,9 +100,31 @@ function liftedMatching(first, raw, test, ctx) {
     return out;
   }, ctx);
   if (isError(cells)) return cells;
-  const key = criterionKey(raw);
+  const key = criterionKey(raw, ctx);
   const places = key === undefined ? scanned(cells, test, ctx) : placesOf(cells, "criteria", criterionKeys, key, test, ctx);
   return isError(places) ? places : places.map((k) => [Math.floor(k / first.innerWidth), k % first.innerWidth]);
+}
+
+const cellsOf = (range) => () => {
+  const out = [];
+  for (let i = 0; i < range.innerHeight; i++) for (let j = 0; j < range.innerWidth; j++) out.push(range.get(i, j));
+  return out;
+};
+
+// The cells where every pair holds, found through the shared index of the first criterion that has a
+// key and tried against the others, or null when no range is shared.
+function sharedMatching(pairs, tests, ctx) {
+  for (let n = 0; n < tests.length; n++) {
+    const key = criterionKey(pairs[2 * n + 1], ctx);
+    if (key === undefined) continue;
+    const [range, test] = tests[n];
+    const cells = ctx?.shared?.(range, "cells", cellsOf(range));
+    if (cells?.indexes === undefined) continue;
+    return placesOf(cells, "criteria", criterionKeys, key, test, ctx)
+      .map((k) => [Math.floor(k / range.innerWidth), k % range.innerWidth])
+      .filter(([i, j]) => tests.every(([other, holds], m) => m === n || holds(other.get(i, j))));
+  }
+  return null;
 }
 
 // The cells of `first` where every criterion pair holds: pairs is [range, criterion, ...]. Each
@@ -106,13 +138,14 @@ function matching(pairs, ctx) {
   for (let k = 0; k < pairs.length; k += 2) {
     const range = asRange(pairs[k]);
     if (range.height !== first.height || range.width !== first.width) return error("#VALUE!");
-    const test = criterion(pairs[k + 1]);
+    const test = criterion(pairs[k + 1], ctx);
     if (isError(test)) return test;
     tests.push([range, test]);
   }
-  const found = ctx?.lifted === true && tests.length === 1 ? liftedMatching(first, pairs[1], tests[0][1], ctx) : [];
+  const shared = ctx?.lifted === true ? null : sharedMatching(pairs, tests, ctx);
+  const found = shared ?? (ctx?.lifted === true && tests.length === 1 ? liftedMatching(first, pairs[1], tests[0][1], ctx) : []);
   if (isError(found)) return found;
-  if (!(ctx?.lifted === true && tests.length === 1)) {
+  if (shared === null && !(ctx?.lifted === true && tests.length === 1)) {
     for (let i = 0; i < first.innerHeight; i++) {
       for (let j = 0; j < first.innerWidth; j++) {
         if (tests.every(([range, test]) => test(range.get(i, j)))) found.push([i, j]);
@@ -157,9 +190,9 @@ const ifs = (target, pairs, average, ctx) => {
 
 // MAXIFS and MINIFS: the largest or smallest number in `target` where every criterion pair holds,
 // or 0 when none does, as Sheets shows.
-function extreme(args, pick) {
+function extreme(args, pick, ctx) {
   if (args.length < 3 || args.length % 2 === 0) return error("#N/A");
-  const cells = matching(args.slice(1));
+  const cells = matching(args.slice(1), ctx);
   if (isError(cells)) return cells;
   if (isError(args[0])) return args[0];
   const target = asRange(args[0]);
@@ -314,11 +347,11 @@ const FUNCTIONS = new Map([
   ["CEILING", fixed(2, (x, f) => (f === 0 ? 0 : x > 0 && f < 0 ? error("#NUM!") : clean(Math.ceil(clean(x / f)) * f)), [undefined, 1])],
   ["FLOOR", fixed(2, (x, f) => (f === 0 ? error("#DIV/0!") : x > 0 && f < 0 ? error("#NUM!") : clean(Math.floor(clean(x / f)) * f)), [undefined, 1])],
   ["SUMIF", { run: (args, ctx) => (args.length < 2 || args.length > 3 ? error("#N/A") : ifs(args[2] ?? args[0], [args[0], args[1]], false, ctx)) }],
-  ["SUMIFS", { run: (args) => (args.length < 3 ? error("#N/A") : ifs(args[0], args.slice(1), false)) }],
+  ["SUMIFS", { run: (args, ctx) => (args.length < 3 ? error("#N/A") : ifs(args[0], args.slice(1), false, ctx)) }],
   ["COUNTIF", { run: (args, ctx) => { if (args.length !== 2) return error("#N/A"); const cells = matching(args, ctx); return isError(cells) ? cells : cells.length + cells.outside; } }],
-  ["COUNTIFS", { run: (args) => { const cells = matching(args); return isError(cells) ? cells : cells.length + cells.outside; } }],
+  ["COUNTIFS", { run: (args, ctx) => { const cells = matching(args, ctx); return isError(cells) ? cells : cells.length + cells.outside; } }],
   ["AVERAGEIF", { run: (args, ctx) => (args.length < 2 || args.length > 3 ? error("#N/A") : ifs(args[2] ?? args[0], [args[0], args[1]], true, ctx)) }],
-  ["AVERAGEIFS", { run: (args) => (args.length < 3 ? error("#N/A") : ifs(args[0], args.slice(1), true)) }],
+  ["AVERAGEIFS", { run: (args, ctx) => (args.length < 3 ? error("#N/A") : ifs(args[0], args.slice(1), true, ctx)) }],
   ["IF", { run: (args) => {
     if (args.length < 2 || args.length > 3) return error("#N/A");
     const condition = toBool(args[0]);
@@ -359,8 +392,8 @@ const FUNCTIONS = new Map([
   ["ISEVEN", fixed(1, (x) => Math.trunc(x) % 2 === 0, [undefined])],
   ["ISODD", fixed(1, (x) => Math.abs(Math.trunc(x) % 2) === 1, [undefined])],
   ["NA", { run: (args) => error("#N/A") }],
-  ["MAXIFS", { run: (args) => extreme(args, Math.max) }],
-  ["MINIFS", { run: (args) => extreme(args, Math.min) }],
+  ["MAXIFS", { run: (args, ctx) => extreme(args, Math.max, ctx) }],
+  ["MINIFS", { run: (args, ctx) => extreme(args, Math.min, ctx) }],
   ["ISFORMULA", { run: (args, ctx) => {
     if (args.length !== 1) return error("#N/A");
     const [ref] = args;
@@ -415,19 +448,20 @@ const FUNCTIONS = new Map([
 const SUBTOTALS = [null, "AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "STDEV", "STDEVP", "SUM", "VAR", "VARP"];
 // A range as SUBTOTAL reads it: a cell holding its own SUBTOTAL is blank, so a grand total over
 // subtotalled rows counts each value once, as in Sheets.
-function withoutSubtotals(range) {
+function withoutSubtotals(range, shownOnly) {
+  const skips = (i, j) => range.subtotal(i, j) || (shownOnly && range.hiddenRow(i));
   return {
     ...range,
-    get: (i, j) => (range.subtotal(i, j) ? null : range.get(i, j)),
-    forEach: (visit) => range.forEach((value, i, j) => visit(range.subtotal(i, j) ? null : value, i, j)),
+    get: (i, j) => (skips(i, j) ? null : range.get(i, j)),
+    forEach: (visit) => range.forEach((value, i, j) => visit(skips(i, j) ? null : value, i, j)),
   };
 }
 
 FUNCTIONS.set("SUBTOTAL", { run: (args, ctx) => {
-  const skip = (range) => (isRange(range) && range.subtotal ? withoutSubtotals(range) : range);
   if (args.length < 2) return error("#N/A");
   const code = toNumber(single(args[0]));
   if (isError(code)) return code;
+  const skip = (range) => (isRange(range) && range.subtotal ? withoutSubtotals(range, code > 100) : range);
   const name = SUBTOTALS[Math.trunc(code) % 100];
   const fn = name ? lookupFunction(name) : null;
   if (Math.trunc(code) > 111 || fn === null) return error("#VALUE!");
@@ -436,6 +470,7 @@ FUNCTIONS.set("SUBTOTAL", { run: (args, ctx) => {
 
 // The names SUBTOTAL's codes call, so a formula with SUBTOTAL counts them among its calls.
 export const SUBTOTAL_NAMES = SUBTOTALS.filter((name) => name !== null);
+export const subtotalName = (code) => SUBTOTALS[Math.trunc(code) % 100] ?? null;
 
 // Functions added after load, such as the extended pack: a name the core has cannot be replaced.
 // Listeners hear the names that arrived or left, so an engine computes the formulas calling them.

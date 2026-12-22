@@ -53,6 +53,7 @@ import { localEdit, neutralInput, toLocalFormula, typedFmt } from "./locale-text
 import { EN_US, localeOf } from "./locales.js";
 import { normalizeSheet } from "./normalize.js";
 import { createEngine } from "./formula/engine.js";
+import { typedNumber } from "./formula/typed-number.js";
 import { inferFmt } from "./formula/infer-fmt.js";
 import { parse } from "./formula/text.js";
 import { apply as applyAction, GridRefused, remerges } from "./ops.js";
@@ -390,20 +391,24 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
   // and column the area holds, and a covered cell empty. `values` is "shown" (the text a cell
   // shows) or "raw" (its value as the file writes it: a number in plain decimal, a date as its day
   // number). With `protect`, a text value that starts like a formula gets an apostrophe, which an
-  // import reads back as "this is text".
+  // import reads back as "this is text". A region that writes decimals with a comma gets ";" between
+  // fields and its own decimal mark in raw numbers.
   function toDelimited(area, { delimiter = ",", values = "shown", protect = false } = {}) {
     if (values !== "shown" && values !== "raw") throw new GridRefused("bad_action", `values is "shown" or "raw", not ${values}`);
     const box = area === undefined ? { top: 0, left: 0, bottom: backing.rows().length - 1, right: backing.cols().length - 1 } : bounds(area);
     if (box.bottom < box.top || box.right < box.left) return "";
-    // In a decimal-comma locale the file is ";"-delimited and numbers and dates are written as the
-    // locale types them, so an export imports back unchanged under the same locale.
     const locale = region();
     const local = locale.point === "," && delimiter === ",";
     const field = (one, column) => {
       const value = cellValue(one);
+      const fmt = effectiveFmt(one, column);
       let text = values === "raw" ? shown(value) : one?.text ?? "";
-      if (local && typeof value === "number") text = values === "raw" ? text.replace(".", locale.point) : localEdit(editText(value, effectiveFmt(one, column), today()), value, locale);
-      else if (local && typeof value === "string") text = localEdit(text, value, locale);
+      if (local && typeof value === "number") {
+        // Without a workbook, cells show United States marks whatever `locale` types, and a cell with
+        // no format may still hold "1234.5" from before the file had a region: both are written as typed.
+        if (values === "raw") text = text.replace(".", locale.point);
+        else if (engine === null || fmtKind(fmt) === "auto") text = localEdit(editText(value, fmt, today()), value, locale);
+      }
       return protect && typeof value === "string" ? protectField(text) : text;
     };
     return writeDelimited(eachRow(box, field), { delimiter: local ? ";" : delimiter });
@@ -916,6 +921,8 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
       return f === null || parse(f.slice(1)).error ? null : f;
     },
     ruleFormulaText: (f) => toLocalFormula(f, region()),
+    // The number a person typing `text` into a cell gets ("30%", "$15", a date's day number), or null.
+    readNumber: (text) => typedNumber(String(text ?? ""), region(), today()),
     // The region the Grid types and reads in, with its preset codes; and the region menu's step.
     region,
     setRegion: command((tag) => ({ v: 1, t: "settings", set: { locale: tag } })),

@@ -109,3 +109,21 @@ test("an array's filled cells show the file's region, also after a region change
   applyWorkbook(us, out.inverse, { engine });
   expect(filled(us)).toEqual(["1234.5", "0.25", "2.5"]);
 });
+
+// Bug: a condition's number and a quoted date were read in United States form in every region, and a
+// region change left their old results in place.
+test("conditions and quoted dates follow the file's region, also after a region change", () => {
+  const cells = ['=COUNTIF(A1:A3,">2,5")', '=SUMIFS(A1:A3,A1:A3,"<3,5")', '=COUNTIF(A1:A3,">"&B1)', '=MONTH("05/12/2026")', '=NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,10),"07/12/2026")'];
+  const wb = modelWorkbook([{ id: "s1", name: "Data", pos: "A", sheet: {
+    cols: KEYS.slice(0, 7).map((pos, c) => ({ id: `c${c + 1}`, pos })),
+    rows: [2, 3, 4].map((value, r) => ({ id: `r${r + 1}`, pos: KEYS[r], cells: r === 0 ? [{ text: "2", n: true }, { text: "2.5", n: true }, ...cells.map((f) => ({ f, text: "" }))] : [{ text: String(value), n: true }] })),
+  } }]);
+  const engine = createEngine(wb);
+  engine.load();
+  const values = () => cells.map((_, k) => engine.result("s1", "r1", `c${k + 3}`));
+  expect(values()).toEqual([0, 0, 2, 5, 8]);
+  applyWorkbook(wb, { v: 1, t: "settings", set: { locale: "de" } }, { engine });
+  expect(values().slice(0, 3)).toEqual([2, 5, 2]);
+  applyWorkbook(wb, { v: 1, t: "settings", set: { locale: "en-GB" } }, { engine });
+  expect(values().slice(3)).toEqual([12, 7]);
+});

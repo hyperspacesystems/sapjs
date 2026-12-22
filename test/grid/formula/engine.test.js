@@ -511,3 +511,80 @@ test("a whole-width sort computes again a SUMIF on another tab whose sum range i
   expect(engine.result("s2", "x1", "b")).toBe(100);
   engine.dispose();
 });
+
+// A tab of any height: `cellsOf(r)` gives the cells of row r.
+const tall = (height, width, cellsOf) => ({
+  cols: Array.from({ length: width }, (_, c) => ({ id: `c${c + 1}`, pos: KEYS[c] })),
+  rows: Array.from({ length: height }, (_, r) => ({ id: `r${r + 1}`, pos: `A${String(r).padStart(5, "0")}Z`, cells: cellsOf(r) })),
+});
+
+// Bug: with a limit on each cell only, one short formula over 5,000 rows saved a file of 245 MB.
+test("the formulas past eight million characters in one recalculation show #NUM!", () => {
+  const wb = book(["s1", "Sheet", "A", tall(230, 2, (r) => [r === 0 ? { text: "x".repeat(40000) } : null, formula(`=A$1&${r}`)])]);
+  const engine = createEngine(wb);
+  engine.load();
+  const results = Array.from({ length: 230 }, (_, r) => at(engine, "s1", `r${r + 1}`, "c2"));
+  const texts = results.filter((value) => typeof value === "string");
+  expect(texts).toHaveLength(199);
+  expect(results.filter((value) => typeof value !== "string")).toEqual(Array(31).fill({ error: "#NUM!", reason: "workbook-size" }));
+});
+
+test("joining past 50,000 characters with & is #VALUE!, and the formulas reading it show that", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 4, { "0,0": { text: "x".repeat(25000) }, "0,1": formula("=A1&A1"), "0,2": formula('=B1&"x"'), "0,3": formula("=LEN(C1)") })]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect([at(engine, "s1", "s1r1", "s1c2").length, at(engine, "s1", "s1r1", "s1c3"), at(engine, "s1", "s1r1", "s1c4")]).toEqual([50000, { error: "#VALUE!" }, { error: "#VALUE!" }]);
+});
+
+// Bug: every VLOOKUP, MATCH and SUMIF down a column scanned the whole range again, so 5,000 of them
+// held the page or the room server for seconds.
+test("many lookups of one range read its cells a few times, not once per formula", () => {
+  const n = 300;
+  const calls = [(r) => `=VLOOKUP("k${r}",A$1:B$${n},2,FALSE)`, (r) => `=MATCH(${r},B$1:B$${n},1)`, (r) => `=SUMIF(A$1:A$${n},"k${r}",B$1:B$${n})`, (r) => `=COUNTIFS(A$1:A$${n},"k${r}",B$1:B$${n},">0")`];
+  const wb = book(["s1", "Sheet", "A", tall(n, 6, (r) => [{ text: `k${r + 1}` }, number(r + 1), ...calls.map((call) => formula(call(r + 1)))])]);
+  const { backing } = tabOf(wb, "s1");
+  const cell = backing.cell;
+  let reads = 0;
+  backing.cell = (...args) => {
+    reads += 1;
+    return cell.apply(backing, args);
+  };
+  const engine = createEngine(wb);
+  engine.load();
+  expect(["c3", "c4", "c5", "c6"].map((col) => at(engine, "s1", `r${n}`, col))).toEqual([n, n, n, 1]);
+  expect(reads).toBeLessThan(100 * n);
+});
+
+// Guards: the index lookups share is dropped once a result lands in the range it covers. The range
+// leaves out the array's own cell, so the lookups run once before the array fills it. Bug: they keep
+// answering from the blanks.
+test("a lookup sees the cells an array fills in the same recalculation", () => {
+  const n = 80;
+  const wb = book(["s1", "Sheet", "A", tall(n + 1, 2, (r) => [formula(`=COUNTIF(B$2:B$${n + 1},${r + 1})`), r === 0 ? formula(`=SEQUENCE(${n + 1})`) : null])]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect(Array.from({ length: n + 1 }, (_, r) => at(engine, "s1", `r${r + 1}`, "c1"))).toEqual([0, ...Array(n).fill(1)]);
+});
+
+// Bug: a sheet left open past midnight showed yesterday until it was reloaded.
+test("refreshDay computes TODAY and what reads it once the day has changed", () => {
+  let clock = 45000.9;
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 2, { "0,0": formula("=TODAY()"), "0,1": formula("=A1+1") })]);
+  const engine = createEngine(wb, { now: () => clock });
+  engine.load();
+  clock = 45000.95;
+  expect(engine.refreshDay()).toBe(false);
+  clock = 45001.01;
+  expect(engine.refreshDay()).toBe(true);
+  expect([at(engine, "s1", "s1r1", "s1c1"), at(engine, "s1", "s1r1", "s1c2")]).toEqual([45001, 45002]);
+  expect(engine.refreshDay()).toBe(false);
+});
+
+// Bug: a saved SUBTOTAL(9, ...) kept its old result until the pack that brings STDEV arrived, which
+// the room server never loads.
+test("SUBTOTAL with a core code computes at load without the pack", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 3, 1, { "0,0": number(10), "1,0": number(20), "2,0": { text: "1", n: true, f: "=SUBTOTAL(9,A1:A2)" } })]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect(at(engine, "s1", "s1r3", "s1c1")).toBe(30);
+});

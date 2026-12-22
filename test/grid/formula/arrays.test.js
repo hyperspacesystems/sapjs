@@ -252,12 +252,13 @@ test("a lifted lookup or COUNTIF gives what one call per key gives, on unsorted 
 });
 
 // Guards: SPLIT counts against the array caps like every other array function. Bug: SPLIT built and
-// counted 320,000 parts, past the 200,000-cell cap, at no cost to the recalculation budget.
-test("SPLIT of more parts than an array may hold shows #NUM!", () => {
+// counted its parts at no cost to the recalculation budget.
+test("SPLIT calls of more parts than one recalculation may build show #NUM!", () => {
   const removePack = addFunctions(PACK);
   try {
-    const { engine } = open(sheetOf(1, 2, { "0,0": formula('=COLUMNS(SPLIT(SUBSTITUTE(REPT("a",40000),"a","a,a,a,a,a,a,a,a,"),","))'), "0,1": formula('=COLUMNS(SPLIT(REPT("a,",1000),","))') }));
-    expect([engine.result("s1", "r1", "c1"), engine.result("s1", "r1", "c2")]).toEqual([{ error: "#NUM!" }, 1000]);
+    const parts = (calls) => formula(`=SUM(${Array(calls).fill('COLUMNS(SPLIT(REPT("a,",25000),","))').join(",")})`);
+    const total = (calls) => open(sheetOf(1, 1, { "0,0": parts(calls) })).engine.result("s1", "r1", "c1");
+    expect([total(2), total(90)]).toEqual([50000, { error: "#NUM!", reason: "workbook-size" }]);
   } finally {
     removePack();
   }

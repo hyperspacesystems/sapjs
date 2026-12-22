@@ -62,4 +62,5 @@ export const liftsOf = (positions) => (positions === ALL ? () => true : (k) => p
 export const LIFTED_ARGS = new Map([
   ["ARRAYFORMULA", () => true],
   ["FILTER", (k) => k > 0],
+  ["SUMPRODUCT", () => true],
 ]);

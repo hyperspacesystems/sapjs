@@ -1,7 +1,7 @@
 import { backing, bytesOf, rowLine, startTag, S } from "./support/ops-fixture.js";
 import { derive } from "../../src/grid/content.js";
 import { apply, GridRefused, validate } from "../../src/grid/ops.js";
-import { createGrid } from "../../src/grid/grid.js";
+import { createGrid, createSheets } from "../../src/grid/grid.js";
 import { tableHtml } from "../../src/grid/codec/write.js";
 
 // Guards: a person can hide a row and a column, and undo brings them back. Bug: the reducer
@@ -41,4 +41,22 @@ test("a Grid's change event names a row and a column that were only hidden", () 
   const colEvent = grid.apply({ v: 1, t: "changeCols", sheet: grid.sheet.id, cols: [{ id: "b", hidden: true }] });
   expect(colEvent?.cols.changed).toEqual(["b"]);
   holder.remove();
+});
+
+// Bug: SUBTOTAL(109, ...) counted a hidden row, and hiding a row computed nothing again.
+test("SUBTOTAL 109 leaves out rows hidden by hand as they are hidden and shown, and SUBTOTAL 9 keeps them", () => {
+  const root = document.createElement("main");
+  const cells = [{ text: "10", n: true }, { text: "20", n: true }, { text: "30", n: true }, { text: "", f: "=SUBTOTAL(109,A1:A3)" }, { text: "", f: "=SUBTOTAL(9,A1:A3)" }];
+  const table = tableHtml({ cols: [{ id: "c1", pos: "G" }], rows: cells.map((cell, r) => ({ id: `r${r + 1}`, pos: "GHIJK"[r], cells: [cell] })) });
+  root.innerHTML = `<section item data-id="s1" data-pos="G"><h2 bind="name">Sheet</h2>${table}</section>`;
+  document.body.append(root);
+  const grid = createSheets(root).grid(root.querySelector("table"));
+  const totals = () => [grid.get("A4"), grid.get("A5")];
+  const hide = (hidden) => grid.apply({ v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "r2", hidden }] });
+  expect(totals()).toEqual([60, 60]);
+  hide(true);
+  expect(totals()).toEqual([40, 60]);
+  hide(false);
+  expect(totals()).toEqual([60, 60]);
+  root.remove();
 });
