@@ -4,7 +4,7 @@
 // and peers.
 
 import { lookupFunction } from "./functions.js";
-import { ELEMENTWISE, LIFTED_ARGS, lifted, liftsOf } from "./lift.js";
+import { ELEMENTWISE, LIFTED_ARGS, lifted, liftsOf, many } from "./lift.js";
 import { applyBinary, error, negate, percent } from "./values.js";
 
 // `lift` is true inside ARRAYFORMULA and FILTER's conditions: operators and one-value functions
@@ -68,7 +68,8 @@ function expression(node, places, lift = false) {
         const fn = core ?? lookupFunction(name);
         if (fn === null) return missing;
         const values = args.map((arg) => arg(ctx));
-        const own = lift ? Object.assign(Object.create(ctx), { lifted: true }) : ctx;
+        // A call that runs once, such as MATCH of one key, searches as it does outside an array.
+        const own = lift && (lifts === null || values.some((value, k) => lifts(k) && many(value))) ? Object.assign(Object.create(ctx), { lifted: true }) : ctx;
         return lifts === null ? fn.run(values, own) : lifted(ctx, values, (one) => fn.run(one, own), lifts);
       };
     }

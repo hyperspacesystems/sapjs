@@ -33,6 +33,8 @@ test("German formulas, numbers, dates and booleans read as their neutral form", 
   expect(fromLocalFormula("=SUMME(A1, B1)", de)).toBe(null);
   expect(fromLocalFormula("=SVERWEIS(3;C1:C6;1;FALSCH)", de)).toBe("=VLOOKUP(3,C1:C6,1,FALSE)");
   const read = (text) => neutralInput(text, de);
+  // Bug: "1/2" typed in a German file became January 2, though a German date is typed 2.1.
+  expect([read("1/2"), read("1/2/2026")]).toEqual(["'1/2", "'1/2/2026"]);
   expect([read("1.234,56"), read("12,5 %"), read("-3,5"), read("5.3.2024"), read("WAHR"), read("Hallo")]).toEqual(["1,234.56", "12.5%", "-3.5", "3/5/2024", "TRUE", "Hallo"]);
 });
 

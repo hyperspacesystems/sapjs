@@ -46,6 +46,59 @@ export function lineOf(range, tag, read, ctx) {
   return line;
 }
 
+// The searched ranges of one recalculation, kept from their third reader on: every VLOOKUP and
+// COUNTIF down a column reads one list and one index instead of scanning the range again. Two
+// readers scan, because IF(ISNA(VLOOKUP(...)),"",VLOOKUP(...)) over a range of its own in every row
+// would build an index per row for one search each.
+// `stampOf(range)` changes when a result is written into the range, and then its readers scan as
+// before. Together the lists hold `limit` values: past it the ones used longest ago go, and their
+// readers scan, so a range of its own in every row does not add up to a gigabyte.
+export function keptLines(stampOf, limit = 500000) {
+  const seen = new Map();
+  const held = new Map();
+  let size = 0;
+  const drop = (key) => {
+    if (!held.has(key)) return;
+    size -= held.get(key).values?.length ?? 0;
+    held.delete(key);
+    seen.get(key).spoiled = true;
+  };
+  return {
+    // The kept list of this range, or null when the caller scans.
+    shared(range, tag, read) {
+      if (range.sheet === undefined || range.height * range.width < 64) return null;
+      const key = `${range.sheet}\u0000${range.top},${range.left},${range.height},${range.width}\u0000${tag}`;
+      const stamp = stampOf(range);
+      const before = seen.get(key);
+      if (before === undefined || before.stamp !== stamp) {
+        drop(key);
+        seen.set(key, { stamp, spoiled: before !== undefined, readers: 1 });
+        return null;
+      }
+      before.readers += 1;
+      if (before.spoiled || before.readers < 3) return null;
+      let line = held.get(key);
+      if (line === undefined) {
+        const values = read();
+        line = values === null ? { values } : { values, lifted: true, free: true, indexes: new Map() };
+        size += values?.length ?? 0;
+      }
+      held.delete(key);
+      held.set(key, line);
+      for (const oldest of held.keys()) {
+        if (size <= limit) break;
+        drop(oldest);
+      }
+      return line;
+    },
+    clear() {
+      seen.clear();
+      held.clear();
+      size = 0;
+    },
+  };
+}
+
 // Every value's places by key, built once per line: `keys(value)` names the keys a value is found
 // under.
 function indexOf(line, name, keys) {

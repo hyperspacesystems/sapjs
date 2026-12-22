@@ -75,21 +75,28 @@ function criterion(raw, ctx) {
   return (value) => typeof value === "string" && holds(compare(value, operand));
 }
 
-// The key a criterion's matches are indexed under (search.js), or undefined when it needs a scan:
-// an operator other than "=", a wildcard, a blank or an error code.
-function criterionKey(raw, ctx) {
+// The keys a criterion's matches are indexed under (search.js), or undefined when it needs a scan:
+// an operator other than "=", a wildcard, a blank or an error code. A text such as "1/2" finds the
+// date it reads as and the same text.
+function criterionKeys(raw, ctx) {
   raw = single(raw);
-  if (typeof raw === "number" || typeof raw === "boolean") return keyOf(raw);
+  if (typeof raw === "number" || typeof raw === "boolean") return [keyOf(raw)];
   if (typeof raw !== "string") return undefined;
   const op = /^(<=|>=|<>|<|>|=)/.exec(raw)?.[0] ?? "";
   const rest = raw.slice(op.length);
   if ((op !== "" && op !== "=") || rest === "" || ERRORS.includes(rest.toUpperCase()) || /[*?~]/.test(rest)) return undefined;
   const number = criterionNumber(rest, ctx);
-  if (number !== null) return NUMERIC.test(rest.trim()) ? keyOf(number) : undefined;
+  if (number !== null) return NUMERIC.test(rest.trim()) ? [keyOf(number)] : [keyOf(number), keyOf(rest)];
   const upper = rest.toUpperCase();
-  return upper === "TRUE" || upper === "FALSE" ? upper === "TRUE" : keyOf(rest);
+  return [upper === "TRUE" || upper === "FALSE" ? upper === "TRUE" : keyOf(rest)];
 }
-const criterionKeys = (value) => [keyOf(value), typeof value === "string" && NUMERIC.test(value.trim()) ? keyOf(Number(value.trim())) : undefined];
+const cellKeys = (value) => [keyOf(value), typeof value === "string" && NUMERIC.test(value.trim()) ? keyOf(Number(value.trim())) : undefined];
+
+// The places of a line's values a criterion with these keys finds, in order.
+function placesUnder(line, keys, test, ctx) {
+  const lists = keys.map((key) => placesOf(line, "criteria", cellKeys, key, test, ctx));
+  return lists.find(isError) ?? (lists.length === 1 ? lists[0] : lists.flat().sort((a, b) => a - b));
+}
 
 // COUNTIF, SUMIF and AVERAGEIF lifted on their criterion: the range is read once and indexed, and
 // each criterion finds its cells from the index, or by a scan the budget pays for.
@@ -100,8 +107,8 @@ function liftedMatching(first, raw, test, ctx) {
     return out;
   }, ctx);
   if (isError(cells)) return cells;
-  const key = criterionKey(raw, ctx);
-  const places = key === undefined ? scanned(cells, test, ctx) : placesOf(cells, "criteria", criterionKeys, key, test, ctx);
+  const keys = criterionKeys(raw, ctx);
+  const places = keys === undefined ? scanned(cells, test, ctx) : placesUnder(cells, keys, test, ctx);
   return isError(places) ? places : places.map((k) => [Math.floor(k / first.innerWidth), k % first.innerWidth]);
 }
 
@@ -115,12 +122,12 @@ const cellsOf = (range) => () => {
 // key and tried against the others, or null when no range is shared.
 function sharedMatching(pairs, tests, ctx) {
   for (let n = 0; n < tests.length; n++) {
-    const key = criterionKey(pairs[2 * n + 1], ctx);
-    if (key === undefined) continue;
+    const keys = criterionKeys(pairs[2 * n + 1], ctx);
+    if (keys === undefined) continue;
     const [range, test] = tests[n];
     const cells = ctx?.shared?.(range, "cells", cellsOf(range));
     if (cells?.indexes === undefined) continue;
-    return placesOf(cells, "criteria", criterionKeys, key, test, ctx)
+    return placesUnder(cells, keys, test, ctx)
       .map((k) => [Math.floor(k / range.innerWidth), k % range.innerWidth])
       .filter(([i, j]) => tests.every(([other, holds], m) => m === n || holds(other.get(i, j))));
   }
@@ -128,8 +135,9 @@ function sharedMatching(pairs, tests, ctx) {
 }
 
 // The cells of `first` where every criterion pair holds: pairs is [range, criterion, ...]. Each
-// range must have the shape of the first one. Returns a list of [i, j], or an error.
-function matching(pairs, ctx) {
+// range must have the shape of the first one. Returns a list of [i, j], or an error. Ranges on tabs of
+// different sizes are read to the end of the longest, `target` (what is totalled) among them.
+function matching(pairs, ctx, target = null) {
   if (pairs.length === 0 || pairs.length % 2 !== 0) return error("#N/A");
   // A range that is an error (a deleted tab's #REF!) is that error, never zero matches.
   for (let k = 0; k < pairs.length; k += 2) if (isError(pairs[k])) return pairs[k];
@@ -145,15 +153,19 @@ function matching(pairs, ctx) {
   const shared = ctx?.lifted === true ? null : sharedMatching(pairs, tests, ctx);
   const found = shared ?? (ctx?.lifted === true && tests.length === 1 ? liftedMatching(first, pairs[1], tests[0][1], ctx) : []);
   if (isError(found)) return found;
+  const read = [...tests.map(([range]) => range), ...(isRange(target) ? [target] : [])];
+  const innerHeight = Math.min(first.height, Math.max(...read.map((range) => range.innerHeight)));
+  const innerWidth = Math.min(first.width, Math.max(...read.map((range) => range.innerWidth)));
   if (shared === null && !(ctx?.lifted === true && tests.length === 1)) {
-    for (let i = 0; i < first.innerHeight; i++) {
-      for (let j = 0; j < first.innerWidth; j++) {
+    for (let i = 0; i < innerHeight; i++) {
+      for (let j = 0; j < innerWidth; j++) {
         if (tests.every(([range, test]) => test(range.get(i, j)))) found.push([i, j]);
       }
     }
   }
   // The places past the tab's edge are blank in every range of the same shape.
-  found.outside = first.outside > 0 && tests.every(([, test]) => test(null)) ? first.outside : 0;
+  const outside = first.height * first.width - innerHeight * innerWidth;
+  found.outside = outside > 0 && tests.every(([, test]) => test(null)) ? outside : 0;
   return found;
 }
 
@@ -176,7 +188,7 @@ function totalAt(range, cells) {
 // range of another shape already stretched from its first cell, as Sheets does, with the stretched
 // cells in its graph; SUMIFS and AVERAGEIFS show #VALUE! for one, as Sheets does.
 const ifs = (target, pairs, average, ctx) => {
-  const cells = matching(pairs, ctx);
+  const cells = matching(pairs, ctx, target);
   if (isError(cells)) return cells;
   if (isError(target)) return target;
   const totalled = asRange(target);
@@ -192,7 +204,7 @@ const ifs = (target, pairs, average, ctx) => {
 // or 0 when none does, as Sheets shows.
 function extreme(args, pick, ctx) {
   if (args.length < 3 || args.length % 2 === 0) return error("#N/A");
-  const cells = matching(args.slice(1), ctx);
+  const cells = matching(args.slice(1), ctx, args[0]);
   if (isError(cells)) return cells;
   if (isError(args[0])) return args[0];
   const target = asRange(args[0]);

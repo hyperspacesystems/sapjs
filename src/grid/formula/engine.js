@@ -18,7 +18,8 @@ import { neutralInput } from "../locale-text.js";
 import { fmtKind, isBuiltin, onFormattersChanged } from "../format.js";
 import { frameOf } from "../workbook.js";
 import { compiler } from "./compile.js";
-import { MAX_RECALC_CELLS } from "./lift.js";
+import { MAX_RECALC_CELLS, MAX_RECALC_PLACES, MAX_RECALC_TEXT } from "./lift.js";
+import { keptLines } from "./search.js";
 import { bind, cornersUnordered, idsOf } from "./text.js";
 import { ERRORS, error, isError, isRange, sameValue, single } from "./values.js";
 
@@ -52,9 +53,6 @@ const RESHAPING = new Set(["insert", "delete", "move"]);
 const SPILL_PASSES = 10;
 // An array of more cells than this shows #NUM! instead of filling a tab no page could draw.
 export const MAX_ARRAY_CELLS = 200000;
-// The text one recalculation may make: 5,000 cells of 49,000 characters each, all within the limit
-// for one cell, would be a file of 245 MB.
-const MAX_RECALC_TEXT = 8000000;
 export { MAX_RECALC_CELLS };
 
 // The first of `cells` ([row, ...], from the top down) at or below a row.
@@ -208,7 +206,9 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   const freed = new Set();
   // The homes of arrays a cell in their area blocks.
   const blocked = new Set();
-  // The cells this recalculation's arrays have built: `spend` takes more, or refuses.
+  // The cells this recalculation's arrays fill and the places its formulas go through: `fill` and
+  // `spend` take more, or refuse.
+  let filled = 0;
   let spent = 0;
   // The characters its results hold: `fits` counts a result, and is false past MAX_RECALC_TEXT.
   let made = 0;
@@ -216,38 +216,29 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     if (typeof value === "string") made += value.length;
     return made <= MAX_RECALC_TEXT;
   };
-  // The searched ranges of this recalculation, kept from their second reader on: every VLOOKUP and
-  // COUNTIF down a column reads one list and one index instead of scanning the range again. A result
-  // written into a range's columns after it was kept makes its readers scan as before.
-  const lines = new Map();
+  // How often a result was written into each column in this recalculation: a kept list of searched
+  // values (search.js) goes when a result lands in its columns.
   const stamps = new Map();
   const wrote = (sheet, col) => stamps.set(`${sheet}\u0000${col}`, (stamps.get(`${sheet}\u0000${col}`) ?? 0) + 1);
-  const stamp = (range) => {
+  const lines = keptLines((range) => {
     let sum = 0;
     const { cols } = frame.get(range.sheet);
     for (let j = 0; j < range.innerWidth; j++) sum += stamps.get(`${range.sheet}\u0000${cols[range.left + j]}`) ?? 0;
     return sum;
-  };
-  const shared = (range, tag, read) => {
-    if (range.sheet === undefined || range.height * range.width < 64) return null;
-    const key = `${range.sheet}\u0000${range.top},${range.left},${range.height},${range.width}\u0000${tag}`;
-    const current = stamp(range);
-    const held = lines.get(key);
-    if (held === undefined || held.stamp !== current) {
-      lines.set(key, { stamp: current, spoiled: held !== undefined, line: null });
-      return null;
-    }
-    if (held.spoiled) return null;
-    if (held.line === null) {
-      const values = read();
-      held.line = values === null ? { values } : { values, lifted: true, free: true, indexes: new Map() };
-    }
-    return held.line;
+  });
+  const forget = () => {
+    lines.clear();
+    stamps.clear();
   };
   let ranOn = Math.floor(now());
-  const spend = (cells) => {
-    if (spent + cells > MAX_RECALC_CELLS) return false;
-    spent += cells;
+  const spend = (places) => {
+    if (spent + places > MAX_RECALC_PLACES) return false;
+    spent += places;
+    return true;
+  };
+  const fill = (cells) => {
+    if (filled + cells > MAX_RECALC_CELLS) return false;
+    filled += cells;
     return true;
   };
 
@@ -763,20 +754,29 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     for (const cols of columns.values()) for (const cells of cols.values()) cells.sort((a, b) => a[0] - b[0]);
     const reads = list.map(() => []);
     const self = new Set();
-    // Formulas that read the same box share one node after the formulas' own, which reads the dirty
-    // formulas in it, so 5,000 SUMIFS of one column cost one list of it.
+    // Formulas that read the same box share one node after the formulas' own, so 5,000 SUMIFS of one
+    // column cost one list of it. Boxes that begin at the same cell and end lower and lower, as a
+    // running total's do, each read the one before and only the formulas below it.
     const boxes = new Map();
     const readBox = (i, sheet, top, bottom, left, right) => {
-      const key = `${sheet}\u0000${top},${bottom},${left},${right}`;
-      if (!boxes.has(key)) {
-        const inside = [];
+      const key = `${sheet}\u0000${top},${left},${right}`;
+      if (!boxes.has(key)) boxes.set(key, { sheet, top, left, right, ends: new Map() });
+      const { ends } = boxes.get(key);
+      if (!ends.has(bottom)) ends.set(bottom, reads.push([]) - 1);
+      reads[i].push(ends.get(bottom));
+    };
+    const readInside = ({ sheet, top, left, right, ends }) => {
+      let from = top;
+      let above = null;
+      for (const [bottom, node] of [...ends].sort((a, b) => a[0] - b[0])) {
+        if (above !== null) reads[node].push(above);
         for (const [c, cells] of columns.get(sheet) ?? []) {
           if (c < left || c > right) continue;
-          for (let k = firstFrom(cells, top); k < cells.length && cells[k][0] <= bottom; k++) inside.push(cells[k][1]);
+          for (let k = firstFrom(cells, from); k < cells.length && cells[k][0] <= bottom; k++) reads[node].push(cells[k][1]);
         }
-        boxes.set(key, inside.length === 0 ? null : reads.push(inside) - 1);
+        from = bottom + 1;
+        above = node;
       }
-      if (boxes.get(key) !== null) reads[i].push(boxes.get(key));
     };
     list.forEach((entry, i) => {
       entry.refs.forEach((ref, k) => {
@@ -794,6 +794,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       });
       for (const box of entry.found) readBox(i, ...box);
     });
+    boxes.forEach(readInside);
     const index = new Int32Array(reads.length).fill(-1);
     const low = new Int32Array(reads.length);
     const held = new Uint8Array(reads.length);
@@ -871,14 +872,14 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       locale: region,
       time: (text) => typedTime(text, region),
       spend,
-      shared,
+      shared: lines.shared,
     };
     let value;
     try {
       value = entry.run(ctx);
       if (isRange(value) && (value.height > 1 || value.width > 1)) {
         if (value.height * value.width > MAX_ARRAY_CELLS) return error("#NUM!", "array-size");
-        if (!spend(value.height * value.width)) return error("#NUM!", "workbook-size");
+        if (!fill(value.height * value.width)) return error("#NUM!", "workbook-size");
         const one = (i, j) => {
           const cell = single(value.get(i, j));
           return cell === undefined || isRange(cell) ? null : typeof cell === "number" && !Number.isFinite(cell) ? error("#NUM!") : cell;
@@ -889,7 +890,10 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       value = single(value);
     } catch (err) {
       if (err instanceof RangeError) return error("#NUM!");
-      throw err;
+      // A fault in one function is that cell's error: thrown on, it would stop the whole sheet from
+      // opening.
+      console.error(`[sap grid] ${entry.f} failed`, err);
+      return error("#ERROR!");
     } finally {
       entry.found = found;
     }
@@ -964,9 +968,9 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   function recalc(seeds, kept = [], own = null) {
     const done = new Set();
     spent = 0;
+    filled = 0;
     made = 0;
-    lines.clear();
-    stamps.clear();
+    forget();
     let queue = [...seeds, ...freed];
     for (let pass = 0; pass < SPILL_PASSES && queue.length > 0; pass++) {
       const changed = [];
@@ -988,6 +992,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       }
       queue = changed;
     }
+    forget();
     last = done.size;
     const written = store([...done, ...kept.filter((entry) => !done.has(entry))], own);
     return [...written, ...storeSpills([...done].map((entry) => entry.key))];

@@ -5,10 +5,17 @@
 import { arrayOf, error, isRange, single } from "./values.js";
 
 export const MAX_LIFTED_CELLS = 200000;
-// The cells the arrays of one recalculation may build together, across the whole workbook, and the
-// places its lifted searches may read: past it an array shows #NUM! with `workbook-size`, so a few
-// short formulas cannot keep a page or a room host busy for minutes.
+// The cells the arrays of one recalculation may fill together, across the whole workbook, and the
+// places the arrays inside its formulas and its lifted searches may go through: past either an array
+// shows #NUM! with `workbook-size`, so a few short formulas cannot keep a page or a room host busy
+// for minutes. The second is larger, because those arrays are let go when their formula is done: 100
+// SUMPRODUCTs with three conditions over 5,000 rows go through 2,000,000 places in about a second.
 export const MAX_RECALC_CELLS = 2000000;
+export const MAX_RECALC_PLACES = 10000000;
+// The characters the results of one recalculation may hold together, and the ones a single array
+// inside a formula may: past it a formula shows #NUM! with `workbook-size`. 5,000 cells of 49,000
+// characters each, all within the limit for one cell, would be a file of 245 MB.
+export const MAX_RECALC_TEXT = 8000000;
 
 // The #NUM! for an array of this many cells, or null when it may be built: one formula builds at
 // most MAX_LIFTED_CELLS, and the arrays of one recalculation together at most what the engine's
@@ -18,7 +25,7 @@ export function refused(cells, ctx) {
   return ctx?.spend?.(cells) === false ? error("#NUM!", "workbook-size") : null;
 }
 
-const many = (value) => isRange(value) && (value.height > 1 || value.width > 1);
+export const many = (value) => isRange(value) && (value.height > 1 || value.width > 1);
 
 function placeOf(value, i, j) {
   if (!many(value)) return isRange(value) ? value.get(0, 0) : value;
@@ -36,7 +43,19 @@ export function lifted(ctx, values, run, lifts = () => true) {
   const width = Math.max(...spread.map((value) => value.width));
   const failure = refused(height * width, ctx);
   if (failure !== null) return failure;
-  return arrayOf(Array.from({ length: height }, (_, i) => Array.from({ length: width }, (_, j) => single(run(values.map((value, k) => (lifts(k) ? placeOf(value, i, j) : value)))))));
+  const rows = [];
+  let made = 0;
+  for (let i = 0; i < height; i++) {
+    const row = [];
+    for (let j = 0; j < width; j++) {
+      const value = single(run(values.map((one, k) => (lifts(k) ? placeOf(one, i, j) : one))));
+      if (typeof value === "string") made += value.length;
+      if (made > MAX_RECALC_TEXT) return error("#NUM!", "workbook-size");
+      row.push(value);
+    }
+    rows.push(row);
+  }
+  return arrayOf(rows);
 }
 
 // One-value functions that run element by element when lifted, with the arguments that take one

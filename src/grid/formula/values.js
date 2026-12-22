@@ -194,6 +194,7 @@ export function arrayOf(rows) {
     left: 0,
     get: (i, j) => (i < height && j < width ? rows[i][j] ?? null : null),
     subtotal: () => false,
+    hiddenRow: () => false,
     forEach(visit) {
       for (let i = 0; i < height; i++) for (let j = 0; j < width; j++) visit(rows[i][j] ?? null, i, j);
     },
@@ -211,7 +212,8 @@ export const asRange = (value) =>
   isRange(value) ? value : { isRange: true, height: 1, width: 1, innerHeight: 1, innerWidth: 1, outside: 0, get: () => value, forEach: (visit) => visit(value, 0, 0) };
 
 // Wildcards in a criterion or a SEARCH: * any run, ? one character, ~ takes the next one as it is.
-// The pattern as the pieces between its stars, each a list of folded characters with null for ?.
+// The pattern as the pieces between its stars, each a list of folded characters with null for ?, and
+// as `word` when it has no ?.
 function piecesOf(pattern) {
   const pieces = [[]];
   const chars = Array.from(pattern);
@@ -220,16 +222,27 @@ function piecesOf(pattern) {
     else if (chars[i] === "*") pieces.push([]);
     else pieces.at(-1).push(chars[i] === "?" ? null : foldChar(chars[i]));
   }
+  for (const piece of pieces) piece.word = piece.includes(null) ? null : piece.join("");
   return pieces;
 }
 
+// A text's folded characters: a string when each is one unit, which the string's own searches read
+// fastest, or a list.
+const ASCII = /^[\x00-\x7f]*$/;
+const foldedText = (text) => (ASCII.test(text) ? text.toLowerCase() : Array.from(text, foldChar));
+
 function sits(piece, text, at) {
   if (at < 0 || at + piece.length > text.length) return false;
+  if (piece.word !== null && typeof text === "string") return text.startsWith(piece.word, at);
   for (let k = 0; k < piece.length; k++) if (piece[k] !== null && piece[k] !== text[at + k]) return false;
   return true;
 }
 
 function next(piece, text, from, end) {
+  if (piece.word !== null && typeof text === "string") {
+    const at = text.indexOf(piece.word, from);
+    return at === -1 || at + piece.length > end ? -1 : at;
+  }
   for (let at = from; at + piece.length <= end; at++) if (sits(piece, text, at)) return at;
   return -1;
 }
@@ -239,7 +252,7 @@ function next(piece, text, from, end) {
 // ways its stars could divide it.
 export function wildcardAt(pattern, text, from = 0) {
   const [first, ...rest] = piecesOf(pattern);
-  const chars = Array.from(text, foldChar);
+  const chars = foldedText(text);
   const start = next(first, chars, from, chars.length);
   if (start === -1) return -1;
   let at = start + first.length;
@@ -258,7 +271,7 @@ export function wildcard(pattern) {
   const last = pieces.at(-1);
   return {
     test(value) {
-      const text = Array.from(value, foldChar);
+      const text = foldedText(value);
       if (pieces.length === 1) return text.length === first.length && sits(first, text, 0);
       if (!sits(first, text, 0)) return false;
       const end = text.length - last.length;

@@ -110,6 +110,9 @@ const DATE_ORDER = (locale) => new RegExp(`^(\\d{1,2})${escape(locale.dateSep)}(
 const NAMED_MONTH = new RegExp(`(?:^|\\s)(?:${MONTH_NAME})(?=$|[\\s,])`, "i");
 const DAY_MONTH = new RegExp(`^(0?[1-9]|[12]\\d|3[01])\\s+(${MONTH_NAME})$`, "i");
 
+// A day to read a date with no year on ("1/2"), when only whether the text is a date matters.
+const ANY_DAY = 45000;
+
 // What a person in this locale typed into a cell, as the text `parseInput` reads the same way in
 // the neutral form: "1.234,56" is "1,234.56", "5.3.2024" is "3/5/2024", "WAHR" is "TRUE", and a
 // formula is translated, or null when it holds an English "," or ".". Text that would read as
@@ -138,7 +141,7 @@ export function neutralInput(text, locale) {
     if (NAMED_MONTH.test(trimmed)) return text;
   }
   // Anything else that the neutral form would read as a number or a date stays text.
-  return typeof parseInput(text, { today: 0 }).content === "string" ? text : "'" + text;
+  return typeof parseInput(text, { today: ANY_DAY }).content === "string" ? text : "'" + text;
 }
 
 // The cell editor's text for a cell, in this locale: `text` is `editText`'s neutral text for

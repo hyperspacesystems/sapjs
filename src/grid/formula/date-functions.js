@@ -156,7 +156,7 @@ export const DATE_FUNCTIONS = [
   ["DAYS", call(2, 2, [day, day], ([end, start]) => end - start)],
   ["DATEVALUE", call(1, 1, [text], ([value], ctx) => {
     const local = neutralInput(value, localeOf(ctx.locale));
-    const read = typeof local === "string" ? parseInput(local).content : null;
+    const read = typeof local === "string" ? parseInput(local, { today: ctx?.now ? Math.floor(ctx.now()) : undefined }).content : null;
     return typeof read === "number" ? Math.floor(read) : error("#VALUE!");
   })],
   ["NETWORKDAYS", call(2, 3, [day, day, (arg) => arg], ([start, end, extra], ctx) => {

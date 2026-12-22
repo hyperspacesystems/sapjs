@@ -188,13 +188,13 @@ test("a blocked array's home still names its size, so its cells in the way can b
 // seconds to minutes and took hundreds of MB.
 test("the arrays of one recalculation share a cell budget, and ROW or SORT of a huge range shows #NUM! without building it", () => {
   const cells = {};
-  for (let r = 0; r < 2; r++) for (let c = 0; c < 10; c++) cells[`${r},${c}`] = formula("=SUM(SEQUENCE(199999))");
-  const { engine } = open(sheetOf(2, 10, cells));
+  for (let r = 0; r < 6; r++) for (let c = 0; c < 10; c++) cells[`${r},${c}`] = formula("=SUM(SEQUENCE(199999))");
+  const { engine } = open(sheetOf(6, 10, cells));
   const got = [];
-  for (let r = 1; r <= 2; r++) for (let c = 1; c <= 10; c++) got.push(engine.result("s1", `r${r}`, `c${c}`));
+  for (let r = 1; r <= 6; r++) for (let c = 1; c <= 10; c++) got.push(engine.result("s1", `r${r}`, `c${c}`));
   const refused = got.filter((value) => typeof value !== "number");
   expect(refused.length).toBeGreaterThan(0);
-  expect(refused.length).toBeLessThan(20);
+  expect(refused.length).toBeLessThan(60);
   expect(refused).toEqual(refused.map(() => ({ error: "#NUM!", reason: "workbook-size" })));
   const huge = open(sheetOf(2, 3, { "0,1": formula("=SUM(ARRAYFORMULA(ROW(A1:A9999999)))"), "0,2": formula("=ROWS(SORT(A1:A9999999))") }));
   expect([huge.engine.result("s1", "r1", "c2"), huge.engine.result("s1", "r1", "c3")]).toEqual([{ error: "#NUM!" }, { error: "#NUM!" }]);
@@ -223,13 +223,13 @@ test("a lifted lookup or COUNTIF reads its range once per formula, not once per 
 // data of mixed kinds, in every match mode. Bug: an index that sorts or folds text differently from
 // the scan gives another row.
 test("a lifted lookup or COUNTIF gives what one call per key gives, on unsorted data of mixed kinds", () => {
-  const values = [3, "b", 1, "A", true, 7, "a", 2, "ß", 5, null, "B", 0.1 + 0.2, "ẞ", 4, "5", " 5", 9];
-  const keys = [0, 1, 2, 3, 4, 5, 6, 8, 10, 0.3, "a", "b", "c", "ß", "ẞ", "a*", "?", true, false, "5", "<4", ">=b", "<>a"];
+  const values = [3, "b", 1, "A", true, 7, "a", 2, "ß", 5, null, "B", 0.1 + 0.2, "ẞ", 4, "5", " 5", 9, "1/2"];
+  const keys = [0, 1, 2, 3, 4, 5, 6, 8, 10, 0.3, "a", "b", "c", "ß", "ẞ", "a*", "?", true, false, "5", "<4", ">=b", "<>a", "1/2", "=1/2"];
   const cells = {};
   values.forEach((value, r) => { cells[`${r},0`] = value === null ? null : typeof value === "number" ? { text: String(value), n: true } : typeof value === "boolean" ? { text: String(value).toUpperCase(), b: true } : text(value); });
   keys.forEach((key, r) => { cells[`${r},1`] = typeof key === "number" ? { text: String(key), n: true } : typeof key === "boolean" ? { text: String(key).toUpperCase(), b: true } : text(key); });
   const n = keys.length;
-  const calls = ["VLOOKUP(#,A1:A18,1,FALSE)", "VLOOKUP(#,A1:A18,1)", "MATCH(#,A1:A18,0)", "MATCH(#,A1:A18,1)", "MATCH(#,A1:A18,-1)", "XLOOKUP(#,A1:A18,A1:A18,,0,-1)", "XLOOKUP(#,A1:A18,A1:A18,,2)", "COUNTIF(A1:A18,#)", "SUMIF(A1:A18,#,A1:A18)"];
+  const calls = ["VLOOKUP(#,A1:A19,1,FALSE)", "VLOOKUP(#,A1:A19,1)", "MATCH(#,A1:A19,0)", "MATCH(#,A1:A19,1)", "MATCH(#,A1:A19,-1)", "XLOOKUP(#,A1:A19,A1:A19,,0,-1)", "XLOOKUP(#,A1:A19,A1:A19,,2)", "COUNTIF(A1:A19,#)", "SUMIF(A1:A19,#,A1:A19)"];
   calls.forEach((call, k) => {
     cells[`0,${2 + 2 * k}`] = formula(`=ARRAYFORMULA(${call.replace("#", `B1:B${n}`)})`);
     for (let r = 0; r < n; r++) cells[`${r},${3 + 2 * k}`] = formula(`=${call.replace("#", `B${r + 1}`)}`);
@@ -258,7 +258,7 @@ test("SPLIT calls of more parts than one recalculation may build show #NUM!", ()
   try {
     const parts = (calls) => formula(`=SUM(${Array(calls).fill('COLUMNS(SPLIT(REPT("a,",25000),","))').join(",")})`);
     const total = (calls) => open(sheetOf(1, 1, { "0,0": parts(calls) })).engine.result("s1", "r1", "c1");
-    expect([total(2), total(90)]).toEqual([50000, { error: "#NUM!", reason: "workbook-size" }]);
+    expect([total(2), total(410)]).toEqual([50000, { error: "#NUM!", reason: "workbook-size" }]);
   } finally {
     removePack();
   }

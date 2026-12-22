@@ -2,6 +2,7 @@ import { apply, applyWorkbook } from "../../../src/grid/index.js";
 import { buildDeleteRows, buildInsertRows, buildSet } from "../../../src/grid/build.js";
 import { createEngine } from "../../../src/grid/formula/engine.js";
 import { addFunctions } from "../../../src/grid/formula/functions.js";
+import { keptLines } from "../../../src/grid/formula/search.js";
 import { addFormatter } from "../../../src/grid/format.js";
 import { modelWorkbook } from "../../../src/grid/workbook-backing.js";
 import { gridModel } from "../../../src/grid/codec/read.js";
@@ -540,8 +541,8 @@ test("joining past 50,000 characters with & is #VALUE!, and the formulas reading
 // held the page or the room server for seconds.
 test("many lookups of one range read its cells a few times, not once per formula", () => {
   const n = 300;
-  const calls = [(r) => `=VLOOKUP("k${r}",A$1:B$${n},2,FALSE)`, (r) => `=MATCH(${r},B$1:B$${n},1)`, (r) => `=SUMIF(A$1:A$${n},"k${r}",B$1:B$${n})`, (r) => `=COUNTIFS(A$1:A$${n},"k${r}",B$1:B$${n},">0")`];
-  const wb = book(["s1", "Sheet", "A", tall(n, 6, (r) => [{ text: `k${r + 1}` }, number(r + 1), ...calls.map((call) => formula(call(r + 1)))])]);
+  const calls = [(r) => `=VLOOKUP("k${r}",A$1:B$${n},2,FALSE)`, (r) => `=MATCH(${r},B$1:B$${n},1)`, (r) => `=SUMIF(A$1:A$${n},"k${r}",B$1:B$${n})`, (r) => `=COUNTIFS(A$1:A$${n},"k${r}",B$1:B$${n},">0")`, (r) => `=SUMPRODUCT(MATCH(${r},B$1:B$${n},0))`];
+  const wb = book(["s1", "Sheet", "A", tall(n, 7, (r) => [{ text: `k${r + 1}` }, number(r + 1), ...calls.map((call) => formula(call(r + 1)))])]);
   const { backing } = tabOf(wb, "s1");
   const cell = backing.cell;
   let reads = 0;
@@ -551,7 +552,7 @@ test("many lookups of one range read its cells a few times, not once per formula
   };
   const engine = createEngine(wb);
   engine.load();
-  expect(["c3", "c4", "c5", "c6"].map((col) => at(engine, "s1", `r${n}`, col))).toEqual([n, n, n, 1]);
+  expect(["c3", "c4", "c5", "c6", "c7"].map((col) => at(engine, "s1", `r${n}`, col))).toEqual([n, n, n, 1, n]);
   expect(reads).toBeLessThan(100 * n);
 });
 
@@ -570,6 +571,103 @@ test("many formulas that read one range load in about the time of plain ones", (
   timed((r) => `=B${r}`);
   const plain = timed((r) => `=B${r}*1`);
   expect(timed((r) => `=SUMIFS(B$1:B$${n},A$1:A$${n},A${r})`)).toBeLessThan(15 * plain);
+});
+
+// Bug: every range a lookup searched kept its list until the next recalculation, so 4,000 rows of
+// VLOOKUP over a range that slides down with the row took over 1 GB.
+test("the kept lists of searched ranges stay under their limit, and the one used longest ago goes first", () => {
+  const lines = keptLines(() => 0, 250);
+  const ask = (top) => lines.shared({ sheet: "s1", top, left: 0, height: 100, width: 1 }, "cells", () => Array(100).fill(1)) !== null;
+  const thrice = (top) => [ask(top), ask(top), ask(top)];
+  expect([thrice(0), thrice(1), ask(0), thrice(2)]).toEqual([[false, false, true], [false, false, true], true, [false, false, true]]);
+  expect([ask(0), ask(1), ask(2)]).toEqual([true, false, true]);
+});
+
+// Bug: SUBTOTAL(109, ...) asked an array which of its rows are hidden, which only a range on a tab
+// could answer, and the fault stopped the whole sheet from opening.
+test("SUBTOTAL of an array counts every row of it", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 3, 2, { "0,0": number(10), "1,0": number(20), "2,0": number(30), "0,1": formula("=SUBTOTAL(109,FILTER(A1:A3,A1:A3>15))") })]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect(at(engine, "s1", "s1r1", "s1c2")).toBe(50);
+});
+
+test("a function that fails shows #ERROR! in its own cell, and the other formulas compute", () => {
+  const remove = addFunctions([["TESTFAULT", { run: () => null.length }]]);
+  const { error } = console;
+  const told = [];
+  console.error = (...args) => told.push(args[0]);
+  try {
+    const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 3, { "0,0": formula("=TESTFAULT(1)"), "0,1": formula("=IFERROR(A1,3)"), "0,2": formula("=1+1") })]);
+    const engine = createEngine(wb);
+    engine.load();
+    expect(["s1c1", "s1c2", "s1c3"].map((col) => at(engine, "s1", "s1r1", col))).toEqual([{ error: "#ERROR!" }, 3, 2]);
+    expect(told).toEqual(["[sap grid] =TESTFAULT(1) failed"]);
+  } finally {
+    remove();
+    console.error = error;
+  }
+});
+
+// Bug: the arrays a SUMPRODUCT goes through counted like arrays that fill cells, so the 101st report
+// line over 5,000 rows showed #NUM!.
+test("a report of 120 SUMPRODUCT lines over 5,000 rows computes", () => {
+  const n = 5000;
+  const wb = book(["s1", "Sheet", "A", tall(n, 4, (r) => [number(r % 5), number(r % 3), number(1), r < 120 ? formula(`=SUMPRODUCT((A$1:A$${n}=${r % 5})*(B$1:B$${n}=0)*C$1:C$${n})`) : null])]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect([at(engine, "s1", "r1", "c4"), at(engine, "s1", "r120", "c4")]).toEqual([334, 333]);
+});
+
+// Bug: a text that reads as a date or a price found no place in the index, so counting each cell of a
+// column of them scanned the column once per cell and ended in #NUM!.
+test("an array COUNTIF of texts that read as dates or prices uses the index", () => {
+  const n = 3500;
+  const wb = book(["s1", "Sheet", "A", tall(n, 2, (r) => [{ text: ["1/2", "3/4", "5/8", "$15"][r % 4] }, r === 0 ? formula(`=ARRAYFORMULA(COUNTIF(A1:A${n},A1:A${n}))`) : null])]);
+  const engine = createEngine(wb);
+  engine.load();
+  const { backing } = tabOf(wb, "s1");
+  expect([0, 1, n - 1].map((r) => backing.cell(r, 1).text)).toEqual(Array(3).fill(String(n / 4)));
+});
+
+// Bug: a text function over an array made up to 200,000 texts of 50,000 characters before anything
+// counted them.
+test("an array of texts inside a formula counts against the text one recalculation may make", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 2, { "0,0": { text: "x".repeat(40000) }, "0,1": formula('=SUM(ARRAYFORMULA(LEN(REPLACE(A1,SEQUENCE(2000),1,"y"))))') })]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect(at(engine, "s1", "s1r1", "s1c2")).toEqual({ error: "#NUM!", reason: "workbook-size" });
+});
+
+// Bug: COUNTIFS and SUMIFS over tabs of different lengths stopped at the end of the first range's
+// tab, unless another formula had read the same range before, so two equal formulas disagreed.
+test("COUNTIFS and SUMIFS read ranges on tabs of different lengths to the end of the longest", () => {
+  const count = '=COUNTIFS(Short!A1:A80,"",Long!A1:A80,"x")';
+  const wb = book(
+    ["s1", "Short", "A", tall(3, 5, (r) => (r === 0 ? [{ text: "a" }, formula(count), formula(count), formula(count), formula('=SUMIFS(Long!B1:B80,Short!A1:A80,"")')] : r === 1 ? [{ text: "b" }] : []))],
+    ["s2", "Long", "B", tall(100, 2, () => [{ text: "x" }, number(1)])],
+  );
+  const engine = createEngine(wb);
+  engine.load();
+  expect(["c2", "c3", "c4", "c5"].map((col) => at(engine, "s1", "r1", col))).toEqual([78, 78, 78, 78]);
+});
+
+// Guards: a range that grows down the column reads the shorter one above it in the order. Bug: it
+// computes before the formulas only the shorter one covers.
+test("totals of a growing range compute after every formula in it, whatever order they stand in", () => {
+  const n = 40;
+  const wb = book(["s1", "Sheet", "A", tall(n, 3, (r) => [formula(`=SUM(B$1:B${n - r})`), formula(`=C${r + 1}*2`), number(1)])]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect(Array.from({ length: n }, (_, r) => at(engine, "s1", `r${r + 1}`, "c1"))).toEqual(Array.from({ length: n }, (_, r) => 2 * (n - r)));
+});
+
+// Bug: DATEVALUE("3 Mar") was #VALUE! where MONTH("3 Mar") read the date in this year.
+test("DATEVALUE reads a date with no year in this year", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 1, { "0,0": formula('=DATEVALUE("1/2")') })]);
+  const engine = createEngine(wb, { now: () => 46000.5 });
+  engine.load();
+  expect(at(engine, "s1", "s1r1", "s1c1")).toBe(45659);
 });
 
 // Guards: formulas that read one range share its place in the order. Bug: the ones outside the range
