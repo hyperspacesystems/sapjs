@@ -3298,18 +3298,14 @@ ${src}` : `"use strict"; return (${src});`;
   };
 
   // src/new-day.js
-  var nextDay = (t) => {
-    const d = new Date(t);
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
-  };
   function onNewDay(fn) {
     let id;
-    let stopped = false;
     const arm = () => {
+      const now2 = /* @__PURE__ */ new Date();
       id = setTimeout(() => {
+        arm();
         fn();
-        if (!stopped) arm();
-      }, Math.max(1e3, nextDay(Date.now()) - Date.now() + 50));
+      }, Math.max(1e3, new Date(now2.getFullYear(), now2.getMonth(), now2.getDate() + 1) - now2 + 50));
     };
     const seen = () => {
       if (document.visibilityState === "visible") fn();
@@ -3317,7 +3313,6 @@ ${src}` : `"use strict"; return (${src});`;
     arm();
     document.addEventListener("visibilitychange", seen);
     return () => {
-      stopped = true;
       clearTimeout(id);
       document.removeEventListener("visibilitychange", seen);
     };
