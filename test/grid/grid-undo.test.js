@@ -112,6 +112,20 @@ test("after a column format, undo takes away the text node typed into an emptied
   expect([nodes, shown, undone, empty, page.bytes()]).toEqual([0, '<td n="" v="9">9.0</td>', ["undone", "undone", "undone"], "<td></td>", TABLE]);
 });
 
+// Bug: a list of areas was refused as one unreadable area, so a page could only format cells that do
+// not touch one write at a time.
+test("a format over a list of areas is one change that one undo takes back", () => {
+  const page = live(TABLE);
+  page.step();
+  const cells = () => [page.table.rows[0].cells[0], page.table.rows[1].cells[1]].map((td) => td?.getAttribute("style") ?? null);
+  const event = page.grid.format(["A1", "B2"], { style: { "font-weight": "bold" } });
+  expect(event.action.t).toBe("format");
+  const styled = page.step();
+  expect(cells()).toEqual(["font-weight:bold", "font-weight:bold"]);
+  expect(page.undo(styled)).toBe("undone");
+  expect(page.bytes()).toBe(TABLE);
+});
+
 const KG =
   '<table grid><colgroup><col data-id="ca" data-pos="G" fmt="#,##0 &quot;kg&quot;"><col data-id="cb" data-pos="V"></colgroup>\n<tbody>\n' +
   '<tr data-id="r1" data-pos="G"><td n v="1200">1,200 kg</td><td>x</td></tr>\n' +

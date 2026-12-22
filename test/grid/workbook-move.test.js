@@ -125,6 +125,27 @@ test("a formula that read a cell the paste overwrote shows #REF!, and undo gives
 });
 
 // Bug: a move that cuts a merge or lands on another shape writes cells the grid cannot hold.
+// Bug: a cut under a filter takes the rows in sight, and a total over all of them went with its two
+// ends: =SUM(A1:A3) became =SUM(C1:C3), which left out the hidden A2 and counted what C2 held.
+test("a range over a row the cut leaves behind keeps its place, and so does one whose rows land apart", () => {
+  const wb = book();
+  const start = shot(wb);
+  const out = applyWorkbook(wb, move(["r1", "r3"], ["a"], { sheet: "s1", rows: ["r1", "r3"], cols: ["c"] }), {});
+  expect(out.out).toBe("applied");
+  const moved = shot(wb);
+  expect(moved.B).toEqual(["=SUM(A1:A2)", "=C1*10", "=SUM(A1:A3)", "=C3*2"]);
+  expect(moved.C.slice(0, 3)).toEqual(["1", null, "=C1+A2"]);
+  expect(applyWorkbook(wb, out.inverse, {}).out).toBe("applied");
+  expect(shot(wb).B).toEqual(start.B);
+  expect(at(wb, "s1", "r3", "a")).toBe("=A1+A2");
+
+  const apart = book();
+  const split = applyWorkbook(apart, move(["r1", "r2"], ["a"], { sheet: "s1", rows: ["r1", "r3"], cols: ["c"] }), {});
+  expect(split.out).toBe("applied");
+  expect(shot(apart).B).toEqual(["=SUM(A1:A2)", "=C1*10", "=SUM(A1:A3)", "=A3*2"]);
+  expect(at(apart, "s1", "r3", "a")).toBe("=C1+C3");
+});
+
 test("a move is refused when its place has another shape, when it takes merged cells, or when a tab is missing", () => {
   const wb = book();
   expect(applyWorkbook(wb, move(["r1", "r2"], ["a"], { sheet: "s1", rows: ["r1"], cols: ["c"] }), {})).toMatchObject({ out: "refused", code: "bad_action" });

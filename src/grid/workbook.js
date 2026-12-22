@@ -1117,20 +1117,40 @@ function applyMove(run, action, restore, inverseStep) {
   const key = (sid, rid, cid) => `${sid}\u0000${rid}\u0000${cid}`;
   const block = new Set(action.rows.flatMap((rid) => action.cols.map((cid) => key(src.id, rid, cid))));
   const landing = new Set(to.rows.flatMap((rid) => to.cols.map((cid) => key(dst.id, rid, cid))));
-  const covered = (from, rows, cols) => (ref) => {
-    if (!Array.isArray(ref) || ref[0] !== from) return false;
-    return rows.includes(ref[1]) && rows.includes(ref[3]) && cols.includes(ref[2]) && cols.includes(ref[4]);
+  // One side of the move: where each of its rows and columns is, and whether two of them have only
+  // rows or columns of the side between them. A cut under a filter leaves the hidden rows it passes.
+  const lines = (ids, places) => {
+    const at = new Map(ids.map((id, i) => [id, places[i]]));
+    const order = new Map([...places].sort((a, b) => a - b).map((place, i) => [place, i]));
+    const nth = (id) => order.get(at.get(id));
+    return { ids, at: (id) => at.get(id), whole: (a, b) => at.has(a) && at.has(b) && nth(b) - nth(a) === at.get(b) - at.get(a) };
   };
-  // The ids a formula means after a move from (fromSheet, rows, cols) to (toSheet, toRows, toCols).
-  const mover = (fromSheet, rows, cols, toSheet, toRows, toCols) => {
-    const inBlock = covered(fromSheet, rows, cols);
-    const inPlace = covered(toSheet, toRows, toCols);
-    const row = (r) => toRows[rows.indexOf(r)];
-    const col = (c) => toCols[cols.indexOf(c)];
-    return (ids) => ids.map((ref) => (inBlock(ref) ? [toSheet, row(ref[1]), col(ref[2]), row(ref[3]), col(ref[4])] : inPlace(ref) ? null : ref));
+  const leaving = { sheet: src.id, rows: lines(action.rows, sr), cols: lines(action.cols, sc) };
+  const arriving = { sheet: dst.id, rows: lines(to.rows, dr), cols: lines(to.cols, dc) };
+  const covered = ({ sheet, rows, cols }) => (ref) => Array.isArray(ref) && ref[0] === sheet && rows.whole(ref[1], ref[3]) && cols.whole(ref[2], ref[4]);
+  // Where a range goes with the move, or null when it stays: all of it has to move, and its lines
+  // have to land side by side.
+  const follow = (from, onto) => {
+    const inBlock = covered(from);
+    const row = (id) => onto.rows.ids[from.rows.ids.indexOf(id)];
+    const col = (id) => onto.cols.ids[from.cols.ids.indexOf(id)];
+    const apart = (side, a, b) => side.at(b) - side.at(a);
+    return (ref) => {
+      if (!inBlock(ref)) return null;
+      const moved = [onto.sheet, row(ref[1]), col(ref[2]), row(ref[3]), col(ref[4])];
+      return apart(onto.rows, moved[1], moved[3]) === apart(from.rows, ref[1], ref[3]) && apart(onto.cols, moved[2], moved[4]) === apart(from.cols, ref[2], ref[4]) ? moved : null;
+    };
   };
-  const forward = mover(src.id, action.rows, action.cols, dst.id, to.rows, to.cols);
-  const backward = mover(dst.id, to.rows, to.cols, src.id, action.rows, action.cols);
+  // The ids a formula means after a move from one side to the other.
+  const mover = (from, onto) => {
+    const followed = follow(from, onto);
+    const inPlace = covered(onto);
+    return (ids) => ids.map((ref) => followed(ref) ?? (inPlace(ref) ? null : ref));
+  };
+  const forward = mover(leaving, arriving);
+  const backward = mover(arriving, leaving);
+  const following = follow(leaving, arriving);
+  const goes = (ref) => following(ref) !== null;
   const rewrite = (f, sid, map, home = sid) => {
     const bound = bind(f, sid, before);
     if (bound === null) return f;
@@ -1148,26 +1168,26 @@ function applyMove(run, action, restore, inverseStep) {
   // free n, unless it lies wholly inside the place. A rule that one A1 range per piece cannot write
   // keeps its range. An undo or redo splits nothing: its rule entries put each rule back as it was.
   // One only partly inside the place keeps its range. Charts stay where they are.
-  const inside = (sid, rows, cols) => (rule) => {
+  const inside = (sheet, holds) => (rule) => {
     if (rule.kind === "chart") return false;
-    const bound = bind(`=${rule.range}`, sid, before);
+    const bound = bind(`=${rule.range}`, sheet, before);
     const ids = bound === null ? [] : idsOf(bound);
-    return ids.length > 0 && ids.every(covered(sid, rows, cols));
+    return ids.length > 0 && ids.every(holds);
   };
   // Between tabs, a formula rule that reads cells outside its block stays on its tab, whether on the
   // block or on the place: a rule formula reads only its own tab, so carried away it would match
   // nothing. Holding both ends keeps the undo, a move back, from dropping the rule left behind.
-  const anchored = (sid, rows, cols) => (rule) => {
+  const anchored = (sheet, holds) => (rule) => {
     if (src.id === dst.id || rule.f === undefined) return false;
-    const bound = bind(rule.f, sid, before);
-    return bound === null || !idsOf(bound).every(covered(sid, rows, cols));
+    const bound = bind(rule.f, sheet, before);
+    return bound === null || !idsOf(bound).every(holds);
   };
   const span = (list) => (Math.max(...list) - Math.min(...list) === list.length - 1 ? [Math.min(...list), Math.max(...list)] : null);
   const boxOf = (rows, cols) => {
     const [r, c] = [span(rows), span(cols)];
     return r === null || c === null ? null : { top: r[0], bottom: r[1], left: c[0], right: c[1] };
   };
-  const blockBox = inverseStep ? null : boxOf(sr, sc);
+  const blockBox = inverseStep || boxOf(dr, dc) === null ? null : boxOf(sr, sc);
   const placeBox = src.id === dst.id ? boxOf(dr, dc) : null;
   const within = (piece, box) => box !== null && piece.top >= box.top && piece.bottom <= box.bottom && piece.left >= box.left && piece.right <= box.right;
   const taken = new Set([...sb.rules(), ...db.rules()].map((rule) => rule.id));
@@ -1186,13 +1206,13 @@ function applyMove(run, action, restore, inverseStep) {
     ].filter((one) => one.top <= one.bottom && one.left <= one.right);
     if (rest.length === 0 || rest.some((one) => areaText(one) === null)) return null;
     const part = piece(rule, whole, cut);
-    if (anchored(src.id, action.rows, action.cols)(part)) return null;
+    if (anchored(src.id, goes)(part)) return null;
     return { part, rest: rest.filter((one) => !within(one, placeBox)).map((one) => ({ ...piece(rule, whole, one), id: freeRuleId(taken, rule.id) })) };
   };
   const splits = sb.rules().map(split).filter((one) => one !== null);
-  const going = [...sb.rules().filter((rule) => inside(src.id, action.rows, action.cols)(rule) && !anchored(src.id, action.rows, action.cols)(rule)), ...splits.map((one) => one.part)];
+  const going = [...sb.rules().filter((rule) => inside(src.id, goes)(rule) && !anchored(src.id, goes)(rule)), ...splits.map((one) => one.part)];
   const goingIds = new Set(going.map((rule) => rule.id));
-  const ending = db.rules().filter((rule) => !(src.id === dst.id && goingIds.has(rule.id)) && inside(dst.id, to.rows, to.cols)(rule) && !anchored(dst.id, to.rows, to.cols)(rule));
+  const ending = db.rules().filter((rule) => !(src.id === dst.id && goingIds.has(rule.id)) && inside(dst.id, covered(arriving))(rule) && !anchored(dst.id, covered(arriving))(rule));
   const endingIds = new Set(ending.map((rule) => rule.id));
   if (src.id !== dst.id && db.rules().some((rule) => goingIds.has(rule.id) && !endingIds.has(rule.id))) return refusal("exists", "a rule the move carries has the id of a rule on the tab it goes to");
   const carried = going.map((rule) => ({

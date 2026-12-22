@@ -150,6 +150,13 @@ const PINS = [
     ],
   ],
   [
+    "a list of areas is one action, each area with its own edges and a shared cell once",
+    budget,
+    (view) => buildFormat(view, ["A2:B2", "B2", "A4:B4"], { border: { preset: "left", line: LINE } }),
+    { v: 1, t: "format", sheet: "s1", cells: [["r2", "ca", { style: { "border-left": LINE } }], ["r4", "ca", { style: { "border-left": LINE } }]] },
+    [`<tr data-id="r2" data-pos="G"><td style="border-left:1px solid #333333">Rent</td><td n v="1200">$1,200.00</td><td n f="=B2/B$5" v="0.8">80%</td></tr>`, `<tr data-id="r4" data-pos="V"><td style="border-left:1px solid #333333"></td></tr>`],
+  ],
+  [
     "the inner preset writes the right and bottom sides between cells",
     budget,
     (view) => buildFormat(view, "A2:C4", { border: { preset: "inner", line: LINE } }),

@@ -578,9 +578,13 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     return rows;
   }
 
+  // The rows an area, or a list of areas, names.
   const rowsIn = (area) => {
-    const { top, bottom } = bounds(area);
-    return between(top, bottom);
+    const rows = [area].flat().flatMap((one) => {
+      const { top, bottom } = bounds(one);
+      return between(top, bottom);
+    });
+    return [...new Set(rows)];
   };
 
   const rowsFrom = (at, block) => {

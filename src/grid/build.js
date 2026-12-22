@@ -230,28 +230,39 @@ function presetSides({ preset, line }, rect, cell, r, c) {
 
 // A format on whole columns is the column default: the columns that do not show `fmt` take it and
 // each of their cells loses its own. On any other area a cell takes `fmt` as its own, or loses its
-// own when the column already shows `fmt`.
+// own when the column already shows `fmt`. `area` may be a list of areas, which one action formats
+// together, each with its own border edges.
 export function buildFormat(view, area, { fmt, style, border } = {}) {
   if (border !== undefined) {
     if (border === null || typeof border !== "object" || !PRESETS.includes(border.preset)) refuse("bad_action", `a border names a preset: ${PRESETS.join(", ")}`);
     if (border.preset !== "none" && typeof border.line !== "string") refuse("bad_action", "a border preset other than none needs a line such as 1px solid #333333");
   }
-  const rect = rectOf(view, area);
-  const columns = rect.wholeCols && fmt !== undefined;
+  const rects = [area].flat().map((one) => rectOf(view, one));
   const map = style === undefined ? {} : sidesOf(style);
   const cells = [];
-  eachCell(view, rect, (cell, row, col, r, c) => {
-    if (cell && cell.hidden) return;
-    const extra = {};
-    const own = fmt === undefined ? undefined : fmtFor(cell, columns ? fmt : col.fmt ?? null, fmt);
-    if (own !== undefined) extra.fmt = own;
-    const sides = styleFor(cell, { ...map, ...(border === undefined ? null : presetSides(border, rect, cell, r, c)) });
-    if (sides !== undefined) extra.style = sides;
-    if (Object.keys(extra).length > 0) cells.push([row.id, col.id, extra]);
-  });
+  const taken = new Set();
+  const defaulted = new Set();
+  for (const rect of rects) {
+    const columns = rect.wholeCols && fmt !== undefined;
+    if (columns) for (const col of view.cols().slice(rect.left, rect.right + 1)) defaulted.add(col);
+    eachCell(view, rect, (cell, row, col, r, c) => {
+      if (cell && cell.hidden) return;
+      if (rects.length > 1) {
+        const at = `${r},${c}`;
+        if (taken.has(at)) return;
+        taken.add(at);
+      }
+      const extra = {};
+      const own = fmt === undefined ? undefined : fmtFor(cell, columns ? fmt : col.fmt ?? null, fmt);
+      if (own !== undefined) extra.fmt = own;
+      const sides = styleFor(cell, { ...map, ...(border === undefined ? null : presetSides(border, rect, cell, r, c)) });
+      if (sides !== undefined) extra.style = sides;
+      if (Object.keys(extra).length > 0) cells.push([row.id, col.id, extra]);
+    });
+  }
   const sheet = sheetOf(view);
   const format = cells.length === 0 ? null : { v: 1, t: "format", sheet, cells };
-  const changed = columns ? view.cols().slice(rect.left, rect.right + 1).filter((col) => (col.fmt ?? null) !== fmt) : [];
+  const changed = view.cols().filter((col) => defaulted.has(col) && (col.fmt ?? null) !== fmt);
   if (changed.length === 0) return format;
   const defaults = { v: 1, t: "changeCols", sheet, cols: changed.map((col) => ({ id: col.id, fmt })) };
   return format === null ? defaults : { v: 1, t: "batch", actions: [defaults, format] };
