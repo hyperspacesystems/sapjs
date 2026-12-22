@@ -52,6 +52,7 @@ import { editText, parseInput } from "./input.js";
 import { localEdit, neutralInput, toLocalFormula, typedFmt } from "./locale-text.js";
 import { EN_US, localeOf } from "./locales.js";
 import { normalizeSheet } from "./normalize.js";
+import { onNewDay } from "../new-day.js";
 import { createEngine } from "./formula/engine.js";
 import { typedNumber } from "./formula/typed-number.js";
 import { inferFmt } from "./formula/infer-fmt.js";
@@ -948,12 +949,18 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
 // share the engine, and the engine computes every formula once, as writes that are not edits.
 // `quiet(fn)` (default `write`) writes the results at load that changed only through TODAY, NOW,
 // RAND or RANDBETWEEN, so they do not mark the document unsaved.
+// TODAY and NOW compute again when the day changes while the page is open.
 // Returns `{ workbook, engine, grid(table), dispose() }`; `dispose` stops the engine hearing
-// functions and formatters arrive, for sheets nobody shows any more.
+// functions, formatters and new days arrive, for sheets nobody shows any more.
 export function createSheets(root, options = {}) {
   let engine = null;
   const workbook = domWorkbook(root, { mount: (table) => owned.get(createGrid(table, { ...options, engine })) });
   engine = createEngine(workbook, { write: options.write, quiet: options.quiet ?? options.write, now: options.now, random: options.random });
   engine.load();
-  return { workbook, engine, grid: (table) => createGrid(table, { ...options, engine }), dispose: () => engine.dispose() };
+  const stopDays = onNewDay(() => engine.refreshDay());
+  const dispose = () => {
+    stopDays();
+    engine.dispose();
+  };
+  return { workbook, engine, grid: (table) => createGrid(table, { ...options, engine }), dispose };
 }

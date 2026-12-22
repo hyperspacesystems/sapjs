@@ -381,3 +381,28 @@ test("a typed formula brings the format of what it computes", () => {
   grid.set("H1", "=1+2");
   expect([grid.cell("H1").fmt, grid.cell("H1").text]).toEqual([null, "3"]);
 });
+
+// Bug: a page left open overnight showed yesterday's TODAY until a reload.
+test("a page left open computes TODAY again at midnight and when its tab is shown again, as writes that are not edits", () => {
+  jest.useFakeTimers({ now: new Date(2026, 4, 1, 23, 59, 0) });
+  const root = page();
+  tableIn(root, "s2").replaceWith(Object.assign(document.createElement("template"), { innerHTML: tableHtml(sheetOf("s2", 1, 1, { "0,0": { text: "", f: "=DAY(TODAY())" } })) }).content);
+  const writes = [];
+  let hushed = 0;
+  const quiet = (fn) => { writes.push("quiet"); hushed += 1; try { fn(); } finally { hushed -= 1; } };
+  const sheets = createSheets(root, { write: (fn) => { if (hushed === 0) writes.push("write"); fn(); }, quiet });
+  expect(textAt(root, "s2", 0, 0)).toBe("1");
+  writes.length = 0;
+  jest.advanceTimersByTime(61_000);
+  expect(textAt(root, "s2", 0, 0)).toBe("2");
+  expect(new Set(writes)).toEqual(new Set(["quiet"]));
+  jest.setSystemTime(new Date(2026, 4, 4, 8, 0, 0));
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(textAt(root, "s2", 0, 0)).toBe("4");
+  sheets.dispose();
+  jest.setSystemTime(new Date(2026, 4, 5, 8, 0, 0));
+  document.dispatchEvent(new Event("visibilitychange"));
+  jest.advanceTimersByTime(86_400_000);
+  expect(textAt(root, "s2", 0, 0)).toBe("4");
+  jest.useRealTimers();
+});

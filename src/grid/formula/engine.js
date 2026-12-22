@@ -17,7 +17,7 @@ import { parseInput } from "../input.js";
 import { neutralInput } from "../locale-text.js";
 import { fmtKind, isBuiltin, onFormattersChanged } from "../format.js";
 import { frameOf } from "../workbook.js";
-import { compiler } from "./compile.js";
+import { compile, compiler } from "./compile.js";
 import { MAX_RECALC_CELLS, MAX_RECALC_PLACES, MAX_RECALC_TEXT } from "./lift.js";
 import { keptLines } from "./search.js";
 import { bind, cornersUnordered, idsOf } from "./text.js";
@@ -910,6 +910,28 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     return error("#NUM!", "workbook-size");
   }
 
+  // The address of the HYPERLINK call whose label a formula shows, found through the IF and IFERROR
+  // calls around it, or null.
+  function addressOf(entry) {
+    const valueOf = (ast) => evaluate({ ...entry, run: compile({ ...entry.parsed, ast }) });
+    let node = entry.parsed.ast;
+    while (node?.type === "call") {
+      const [first, second, third] = node.args;
+      if (first === undefined) return null;
+      if (node.name === "HYPERLINK") {
+        const address = valueOf(first);
+        return typeof address === "string" ? address : null;
+      }
+      if (node.name === "IF") {
+        const met = valueOf({ ...node, args: [first, { type: "bool", value: true }, { type: "bool", value: false }] });
+        if (typeof met !== "boolean") return null;
+        node = met ? second : third;
+      } else if (node.name === "IFERROR") node = isError(valueOf(first)) ? second : first;
+      else return null;
+    }
+    return null;
+  }
+
   // The cell's stored parts for a result, the cell's format fields kept.
   function partsOf(cell, column, value) {
     const shownValue = isError(value) ? value.error : value;
@@ -1279,9 +1301,15 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       again([...formulas.values()].filter((entry) => entry.calls.includes("TODAY") || entry.calls.includes("NOW")));
       return true;
     },
-    // The array a cell belongs to, as its home cell's ids and the array's size, or null: a filled
-    // cell, or a home whose array fills cells now.
-    // The array a cell is the home of (filled or blocked) or a filled cell of, or null.
+    // The address a cell's HYPERLINK opens, as the text its formula gives, or null for a cell that
+    // shows no HYPERLINK. The caller checks that the address is safe to open.
+    linkAt(sheet, row, col) {
+      const key = keyOf(sheet, row, col);
+      const entry = formulas.get(key);
+      return entry === undefined || entry.run === null || isError(results.get(key)) ? null : addressOf(entry);
+    },
+    // The array a cell is the home of (filled or blocked) or a filled cell of, or null: its home
+    // cell's ids and its size.
     spillAt(sheet, row, col) {
       const key = keyOf(sheet, row, col);
       const home = spills.has(key) ? key : owner.get(key);

@@ -749,6 +749,32 @@ test("refreshDay computes TODAY and what reads it once the day has changed", () 
   expect(engine.refreshDay()).toBe(false);
 });
 
+// Bug: a link whose address a formula builds had nothing to open, because only a quoted address was read.
+test("linkAt gives the address a HYPERLINK builds, through IF and IFERROR, and null where no link shows", () => {
+  const cells = {
+    "0,0": { text: "A7" },
+    "0,1": formula('=HYPERLINK("https://example.com/"&A1,"Open")'),
+    "0,2": formula('=IF(A1="","",HYPERLINK("https://example.com/"&A1,"Open"))'),
+    "0,3": formula('=IF(A2="","",HYPERLINK("https://example.com/"&A2,"Open"))'),
+    "1,1": formula('=IFERROR(HYPERLINK("https://example.com/"&VLOOKUP("no",A1:A2,1,FALSE),"Open"),HYPERLINK(Other!A1,"Home"))'),
+    "1,2": formula("=HYPERLINK(1/0,A1)"),
+    "1,3": formula("=HYPERLINK()"),
+    "2,1": formula('=UPPER(HYPERLINK("https://example.com/","Open"))'),
+    "2,2": formula('=IF(1/0,HYPERLINK("https://example.com/","Open"),1)'),
+  };
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 3, 4, cells)], ["s2", "Other", "B", sheetOf("s2", 1, 1, { "0,0": { text: "https://example.org/" } })]);
+  const engine = createEngine(wb);
+  engine.load();
+  const links = [1, 2, 3].map((r) => [1, 2, 3, 4].map((c) => engine.linkAt("s1", `s1r${r}`, `s1c${c}`)));
+  expect(links).toEqual([
+    [null, "https://example.com/A7", "https://example.com/A7", null],
+    [null, "https://example.org/", null, null],
+    [null, null, null, null],
+  ]);
+  applyWorkbook(wb, buildSet(tabOf(wb, "s1").backing, "A1", "B8"), { engine });
+  expect(engine.linkAt("s1", "s1r1", "s1c2")).toBe("https://example.com/B8");
+});
+
 // Bug: a saved SUBTOTAL(9, ...) kept its old result until the pack that brings STDEV arrived, which
 // the room server never loads.
 test("SUBTOTAL with a core code computes at load without the pack", () => {

@@ -11,6 +11,7 @@ import { setBeacon, clearBeacon } from "../errors.js";
 import { isScopeBoundary, isComposer } from "../dom.js";
 import { engineDirective } from "../registry.js";
 import { addLintSkip } from "../lint.js";
+import { onNewDay } from "../new-day.js";
 import { handlerOwnsInside } from "../ownership.js";
 import { regionSkipsSave, capability, MODE_CHANGED, PLATFORM_READY } from "../platform.js";
 
@@ -519,7 +520,6 @@ sources.storage = (key, def = "", opts = {}) => {
   };
 };
 
-const nextDay = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(); };
 const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 // now(ms) is the time, pushed every ms milliseconds while its element is shown, and
@@ -533,16 +533,10 @@ sources.now = (every = 1000, opts = {}) => {
     rest: "rest" in opts ? opts.rest : null,
     start(push) {
       if (day) {
-        let id;
-        let stopped = false;
-        // A push to an element that left the page stops the run, and a stopped run arms no next midnight.
-        const arm = () => { id = setTimeout(() => { push(read()); if (!stopped) arm(); }, Math.max(1000, nextDay(Date.now()) - Date.now() + 50)); };
-        const seen = () => { if (document.visibilityState === "visible") push(read()); };
-        // A run made while its element was hidden holds the day it was made on.
+        // A run made while its element was hidden holds the day it was made on. A push to an element
+        // that left the page stops the run.
         push(read());
-        arm();
-        document.addEventListener("visibilitychange", seen);
-        return () => { stopped = true; clearTimeout(id); document.removeEventListener("visibilitychange", seen); };
+        return onNewDay(() => push(read()));
       }
       if (!(every > 0 && every < 2 ** 31)) return null;
       const id = setInterval(() => push(Date.now()), every);
