@@ -757,11 +757,11 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     return block.map((line, i) => (Array.isArray(line) ? line.map((item, j) => itemAt(item, row + i, col + j, { detect: detect(j), formats, data, formulas })) : line));
   }
 
-  // Delimited text written from a cell on as one action, the way a paste writes a block: the
-  // sheet grows to hold it, a field is typed input unless its column's type is "text", and a
-  // field that starts with "=" is text unless `formulas` is true. A typed field is plain data: it
-  // is parsed as if its cell had no format, so 5 is five in a percent cell, unless the cell's
-  // format is text "@". `types` lists "auto" or "text" for the columns of the text, first column
+  // Delimited text, or its lines already split into fields, written from a cell on as one action,
+  // the way a paste writes a block. A line with no fields leaves its row alone. The sheet grows to
+  // hold it, a field is typed input unless its column's type is "text", and a field that starts
+  // with "=" is text unless `formulas` is true. A typed field is plain data: it is parsed as if its
+  // cell had no format, so 5 is five in a percent cell, unless the cell's format is text "@". `types` lists "auto" or "text" for the columns of the text, first column
   // first; a column it leaves out is "auto". A "text" field is kept as it is, with its line breaks
   // made plain and without the apostrophe our export with `protect` writes before text, so export
   // then import gives the same text.
@@ -772,10 +772,10 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
       if (!Array.isArray(types) || types.some((type) => type !== undefined && type !== "auto" && type !== "text")) {
         throw new GridRefused("bad_action", 'types lists "auto" or "text" for each column');
       }
-      block = parseDelimited(text, { delimiter: delimiter ?? (region().point === "," ? detectDelimiter(text, { decimalComma: true }) : undefined) });
+      block = Array.isArray(text) ? text : parseDelimited(text, { delimiter: delimiter ?? (region().point === "," ? detectDelimiter(text, { decimalComma: true }) : undefined) });
       return rowsFrom(at, block);
     });
-    const fields = block.map((line) => line.map((field, j) => (asText(j) ? unprotected(field) : field)));
+    const fields = block.map((line) => (Array.isArray(line) ? line : []).map((field, j) => (asText(j) ? unprotected(field) : field)));
     return send(buildImport(backing, at, itemsAt(at, fields, (j) => !asText(j), true, { data: true, formulas }), { formulas, newId: mint }));
   }
 

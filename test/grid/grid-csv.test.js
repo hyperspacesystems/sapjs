@@ -143,6 +143,17 @@ test("an import is one action and one change event, and the sheet grows to hold 
   expect([recorded.map((action) => action.t), held.bytes(), held.heard]).toEqual([["set"], EMPTY, []]);
 });
 
+// Bug: a paste into a filtered list imported each run of rows in sight by itself, and every import
+// reads the table again, so a long list froze.
+test("lines already split import as one action, and a line with no fields leaves its row alone", () => {
+  const page = live(EMPTY);
+  page.grid.importDelimited("a\nb\nc", "A1");
+  page.heard.length = 0;
+  page.grid.importDelimited([["1"], [], ["=A1+1", "x"], ["5%"]], "A1", { formulas: true });
+  expect(page.heard.map((event) => event.action.t)).toEqual(["set"]);
+  expect(["A1", "A2", "A3", "B3", "A4"].map((ref) => page.grid.cell(ref).content)).toEqual([1, "b", { f: "=A1+1" }, "x", 0.05]);
+});
+
 test("a field =1+1 arrives as text, and as a formula only with formulas: true", () => {
   const page = live(EMPTY);
   page.grid.importDelimited("=1+1,'=2", "A1");
