@@ -3308,6 +3308,32 @@ ${src}` : `"use strict"; return (${src});`;
     }
   };
 
+  // src/new-day.js
+  var nextDay = (t) => {
+    const d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+  };
+  function onNewDay(fn) {
+    let id;
+    let stopped = false;
+    const arm = () => {
+      id = setTimeout(() => {
+        fn();
+        if (!stopped) arm();
+      }, Math.max(1e3, nextDay(Date.now()) - Date.now() + 50));
+    };
+    const seen = () => {
+      if (document.visibilityState === "visible") fn();
+    };
+    arm();
+    document.addEventListener("visibilitychange", seen);
+    return () => {
+      stopped = true;
+      clearTimeout(id);
+      document.removeEventListener("visibilitychange", seen);
+    };
+  }
+
   // src/ownership.js
   function handlerOwnsInside(el) {
     if (/^(input|textarea|select)$/.test(el.localName)) return false;
@@ -3762,10 +3788,6 @@ ${src}` : `"use strict"; return (${src});`;
       }
     };
   };
-  var nextDay = (t) => {
-    const d = new Date(t);
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
-  };
   var isoDay = (t) => {
     const d = new Date(t);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -3778,25 +3800,8 @@ ${src}` : `"use strict"; return (${src});`;
       rest: "rest" in opts ? opts.rest : null,
       start(push) {
         if (day) {
-          let id2;
-          let stopped = false;
-          const arm = () => {
-            id2 = setTimeout(() => {
-              push(read());
-              if (!stopped) arm();
-            }, Math.max(1e3, nextDay(Date.now()) - Date.now() + 50));
-          };
-          const seen = () => {
-            if (document.visibilityState === "visible") push(read());
-          };
           push(read());
-          arm();
-          document.addEventListener("visibilitychange", seen);
-          return () => {
-            stopped = true;
-            clearTimeout(id2);
-            document.removeEventListener("visibilitychange", seen);
-          };
+          return onNewDay(() => push(read()));
         }
         if (!(every > 0 && every < 2 ** 31)) return null;
         const id = setInterval(() => push(Date.now()), every);
