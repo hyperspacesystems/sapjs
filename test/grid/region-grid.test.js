@@ -160,3 +160,13 @@ test("readNumber gives the number a person typing the text would get, or null", 
   const us = page().grid;
   expect([us.readNumber("30%"), us.readNumber("$1,200"), us.readNumber("1/1/2026")]).toEqual([0.3, 1200, 46023]);
 });
+
+// Bug: the cells an array fills show the format of the array's own cell, and a German CSV wrote the
+// bare number for each of them: 46096 for 15.03.2026. A format given to the array's cell after it
+// filled reached the others only when the file was opened again.
+test("a German CSV writes the cells an array fills as they show", () => {
+  const { grid } = page("de");
+  grid.set("A2", "=SEQUENZ(3;1;DATUM(2026;3;14);1)");
+  grid.format("A2", { fmt: "dd.mm.yyyy" });
+  expect(grid.toDelimited("A2:A4")).toBe("14.03.2026\r\n15.03.2026\r\n16.03.2026");
+});

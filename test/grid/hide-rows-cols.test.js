@@ -60,3 +60,44 @@ test("SUBTOTAL 109 leaves out rows hidden by hand as they are hidden and shown, 
   expect(totals()).toEqual([60, 60]);
   root.remove();
 });
+
+const twoTabs = (dataCells, summary) => {
+  const root = document.createElement("main");
+  const col = (cells) => tableHtml({ cols: [{ id: "c1", pos: "G" }, { id: "c2", pos: "H" }], rows: cells.map((row, r) => ({ id: `r${r + 1}`, pos: "GHIJKLMN"[r], cells: row })) });
+  root.innerHTML = `<section item data-id="s1" data-pos="G"><h2 bind="name">Data</h2>${col(dataCells)}</section><section item data-id="s2" data-pos="H"><h2 bind="name">Summary</h2>${col(summary)}</section>`;
+  document.body.replaceChildren(root);
+  const sheets = createSheets(root);
+  const [data, other] = [...root.querySelectorAll("table")].map((table) => sheets.grid(table));
+  return { root, data, other };
+};
+const three = [[{ text: "a" }, { text: "10", n: true }], [{ text: "b" }, { text: "20", n: true }], [{ text: "c" }, { text: "30", n: true }]];
+
+// Bug: INDEX(A1:B3,0,2) lost which of its rows are hidden, so its SUBTOTAL counted them all.
+test("SUBTOTAL 109 of a column INDEX picks leaves out the hidden rows", () => {
+  const { root, data, other } = twoTabs(three, [[{ text: "", f: "=SUBTOTAL(109,INDEX(Data!A1:B3,0,2))" }]]);
+  data.apply({ v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "r2", hidden: true }] });
+  expect(other.get("A1")).toBe(40);
+  root.remove();
+});
+
+// Bug: a page undo shows a row again by its markup alone, and a total on another tab kept the sum
+// without it.
+test("a page undo that shows a row again brings it back into a SUBTOTAL on another tab", () => {
+  const { root, data, other } = twoTabs(three, [[{ text: "", f: "=SUBTOTAL(109,Data!B1:B3)" }]]);
+  data.apply({ v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "r2", hidden: true }] });
+  expect(other.get("A1")).toBe(40);
+  const row = root.querySelector('tr[data-id="r2"]');
+  row.removeAttribute("hidden");
+  data.foreignWrite([row]);
+  expect(other.get("A1")).toBe(60);
+  root.remove();
+});
+
+// Bug: a color rule that stripes the rows in sight with SUBTOTAL(103, ...) stopped the sheet from
+// drawing.
+test("a color rule with SUBTOTAL 103 counts the rows in sight", () => {
+  const { root, data } = twoTabs(three, [[{ text: "" }]]);
+  data.apply({ v: 1, t: "changeRows", sheet: "s1", rows: [{ id: "r2", hidden: true }] });
+  expect(data.ruleMatches("=ISEVEN(SUBTOTAL(103,A$1:A1))", "A1:A3")).toEqual([[false], [false], [true]]);
+  root.remove();
+});

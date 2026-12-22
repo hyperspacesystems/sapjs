@@ -662,6 +662,54 @@ test("totals of a growing range compute after every formula in it, whatever orde
   expect(Array.from({ length: n }, (_, r) => at(engine, "s1", `r${r + 1}`, "c1"))).toEqual(Array.from({ length: n }, (_, r) => 2 * (n - r)));
 });
 
+// Bug: MATCH read a blank for each row a typed range names past the end of the tab, so one short
+// formula took all the memory of the page or the room server.
+test("lookups and SUMPRODUCT stop at the end of the tab", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 2, 8, {
+    "0,0": number(3), "1,0": number(4), "0,1": formula("=MATCH(4,A1:A999999999,0)"), "0,2": formula("=SUMPRODUCT(A1:A999999999,A1:A999999999)"),
+    "0,3": formula("=XLOOKUP(4,A1:A999999999,A1:A999999999)"), "0,4": formula("=LOOKUP(9,A1:A999999999,A1:A999999999)"), "0,5": formula("=VLOOKUP(4,A1:B999999999,1,FALSE)"), "0,6": formula("=XLOOKUP(4,A1:A999999999,A1:A5)"),
+  })]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect([2, 3, 4, 5, 6, 7].map((c) => at(engine, "s1", "s1r1", `s1c${c}`))).toEqual([2, 25, 4, 4, 4, { error: "#VALUE!" }]);
+});
+
+// Bug: inside SUMPRODUCT, IF with one condition stretched its two ranges to one size and filled the
+// shorter with #N/A.
+test("IF, IFS and SWITCH with one-value conditions give a whole range inside SUMPRODUCT", () => {
+  const numbers = Object.fromEntries([10, 20, 30, 40, 50].map((value, r) => [`${r},0`, number(value)]));
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 5, 6, { ...numbers, "0,1": { text: "TRUE", b: true }, "0,2": formula("=SUMPRODUCT(IF(B1,A1:A3,A1:A5))"), "0,3": formula("=SUMPRODUCT(IFS(B1,A1:A3,TRUE,A1:A5))"), "0,4": formula("=SUMPRODUCT(SWITCH(2,1,A1:A3,A1:A5))"), "0,5": formula("=SUMPRODUCT(IF(A1:A5>25,A1:A5,0))") })]);
+  const engine = createEngine(wb);
+  engine.load();
+  expect([3, 4, 5, 6].map((c) => at(engine, "s1", "s1r1", `s1c${c}`))).toEqual([60, 60, 150, 120]);
+});
+
+// Bug: a formula refused for its text still counted against the others, so every later text in the
+// sheet showed #NUM!.
+test("a formula refused for the text it makes leaves the other formulas their share", () => {
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 3, { "0,0": { text: "x".repeat(30000) }, "0,1": formula('=JOIN("",ARRAYFORMULA(A1&SEQUENCE(1)))&""'), "0,2": formula('="still"&"-ok"') })]);
+  const big = book(["s1", "Sheet", "A", tall(400, 4, (r) => [r === 0 ? { text: "x".repeat(30000) } : null, r === 0 ? formula('=ARRAYFORMULA(A1&SEQUENCE(300))') : null, null, r === 0 ? formula('="still"&"-ok"') : null])]);
+  for (const one of [wb, big]) {
+    const engine = createEngine(one);
+    engine.load();
+    expect(at(engine, "s1", one === wb ? "s1r1" : "r1", one === wb ? "s1c3" : "c4")).toBe("still-ok");
+  }
+});
+
+// Bug: the day changing marked a file nobody edited as changed when an array read TODAY.
+test("the day changing writes the cells of an array quietly", () => {
+  let clock = 45000.5;
+  const calls = [];
+  const options = { write: (fn) => { calls.push("write"); fn(); }, quiet: (fn) => { calls.push("quiet"); fn(); } };
+  const wb = book(["s1", "Sheet", "A", sheetOf("s1", 3, 1, { "0,0": formula("=ARRAYFORMULA(TODAY()+SEQUENCE(3))") })]);
+  const engine = createEngine(wb, { ...options, now: () => clock });
+  engine.load();
+  calls.length = 0;
+  clock = 45001.5;
+  engine.refreshDay();
+  expect([tabOf(wb, "s1").backing.cell(2, 0).v ?? tabOf(wb, "s1").backing.cell(2, 0).text, new Set(calls)]).toEqual(["45004", new Set(["quiet"])]);
+});
+
 // Bug: DATEVALUE("3 Mar") was #VALUE! where MONTH("3 Mar") read the date in this year.
 test("DATEVALUE reads a date with no year in this year", () => {
   const wb = book(["s1", "Sheet", "A", sheetOf("s1", 1, 1, { "0,0": formula('=DATEVALUE("1/2")') })]);

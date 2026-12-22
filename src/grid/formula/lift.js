@@ -75,6 +75,14 @@ export const ELEMENTWISE = new Map([
   ["AVERAGEIF", [1]],
 ]);
 
+// Whether argument k of n is one IF, IFS or SWITCH chooses by. While each of those is one value the
+// chosen argument comes back whole, so IF(D1,A1:A3,A1:A5) is one of its two ranges.
+export const CHOOSES = new Map([
+  ["IF", (k) => k === 0],
+  ["IFS", (k) => k % 2 === 0],
+  ["SWITCH", (k, n) => k === 0 || (k % 2 === 1 && k < n - 1)],
+]);
+
 export const liftsOf = (positions) => (positions === ALL ? () => true : (k) => positions.includes(k));
 
 // Calls whose arguments are read element by element even outside ARRAYFORMULA, as in Sheets.

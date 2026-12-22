@@ -24,9 +24,9 @@ const matches = (value) => value === true || (typeof value === "number" && value
 const SUBTOTAL = /\bSUBTOTAL\s*\(/i;
 
 // One row of booleans per row of `box` ({ top, left, bottom, right }, indexes on the tab).
-// `cellAt(r, c)` gives the stored cell, `size` the tab's rows and columns, `sheet` its name, and
-// `from` ({ top, left }) the cell the formula is written for, the box's own corner unless given.
-export function formulaMatches(f, box, { cellAt, size, sheet, from = box }) {
+// `cellAt(r, c)` gives the stored cell, `hiddenRow(r)` whether a row is hidden, `size` the tab's rows
+// and columns, `sheet` its name, and `from` ({ top, left }) the cell the formula is written for, the box's own corner unless given.
+export function formulaMatches(f, box, { cellAt, hiddenRow = () => false, size, sheet, from = box }) {
   const { top, left, bottom, right } = box;
   const parsed = typeof f === "string" && f.startsWith("=") ? parse(f.slice(1)) : { error: "#ERROR!" };
   const out = [];
@@ -61,6 +61,7 @@ export function formulaMatches(f, box, { cellAt, size, sheet, from = box }) {
       left: c0,
       get: (i, j) => (i < height && j < width ? valueAt(r0 + i, c0 + j) : null),
       subtotal: (i, j) => i < innerHeight && j < innerWidth && SUBTOTAL.test(cellAt(r0 + i, c0 + j)?.f ?? ""),
+      hiddenRow: (i) => i < innerHeight && hiddenRow(r0 + i),
       forEach(visit) {
         for (let i = 0; i < innerHeight; i++) for (let j = 0; j < innerWidth; j++) visit(valueAt(r0 + i, c0 + j), i, j);
       },

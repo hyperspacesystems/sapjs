@@ -406,8 +406,10 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
       if (local && typeof value === "number") {
         // Without a workbook, cells show United States marks whatever `locale` types, and a cell with
         // no format may still hold "1234.5" from before the file had a region: both are written as typed.
+        // A cell an array fills shows its value in the format of the array's own cell and holds the
+        // number beside it: its text stands.
         if (values === "raw") text = text.replace(".", locale.point);
-        else if (engine === null || fmtKind(fmt) === "auto") text = localEdit(editText(value, fmt, today()), value, locale);
+        else if (engine === null || (fmtKind(fmt) === "auto" && one?.v === undefined)) text = localEdit(editText(value, fmt, today()), value, locale);
       }
       return protect && typeof value === "string" ? protectField(text) : text;
     };
@@ -909,7 +911,7 @@ export function createGrid(table, { write = (fn) => fn(), quiet = write, mayWrit
     freeze: command((counts) => buildFreeze(backing, counts)),
     rules: refusing(() => backing.rules().map(copyRule)),
     ruleMatches: refusing((f, area, { from = area } = {}) =>
-      formulaMatches(f, bounds(area), { cellAt, size: { rows: backing.rows().length, cols: backing.cols().length }, sheet: nameOf(section), from: bounds(from) })),
+      formulaMatches(f, bounds(area), { cellAt, hiddenRow: (r) => backing.rows()[r]?.hidden === true, size: { rows: backing.rows().length, cols: backing.cols().length }, sheet: nameOf(section), from: bounds(from) })),
     setRules: command((change) => buildRules(backing, change)),
     // A conditional format's custom formula as a person types it in the Grid's region, with or
     // without its "=", as the neutral formula a rule stores; null when it does not parse. And a

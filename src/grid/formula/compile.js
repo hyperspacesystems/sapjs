@@ -4,7 +4,7 @@
 // and peers.
 
 import { lookupFunction } from "./functions.js";
-import { ELEMENTWISE, LIFTED_ARGS, lifted, liftsOf, many } from "./lift.js";
+import { CHOOSES, ELEMENTWISE, LIFTED_ARGS, lifted, liftsOf, many } from "./lift.js";
 import { applyBinary, error, negate, percent } from "./values.js";
 
 // `lift` is true inside ARRAYFORMULA and FILTER's conditions: operators and one-value functions
@@ -50,6 +50,7 @@ function expression(node, places, lift = false) {
       const liftArg = LIFTED_ARGS.get(name.toUpperCase());
       const each = lift ? ELEMENTWISE.get(name.toUpperCase()) : undefined;
       const lifts = each === undefined ? null : liftsOf(each);
+      const chooses = CHOOSES.get(name.toUpperCase());
       // A function that reads where its argument is (ROW, COLUMN, ROWS, COLUMNS) gets the area of a
       // reference argument, not its value. Only core functions do.
       const args = node.args.map((arg, k) => {
@@ -70,7 +71,8 @@ function expression(node, places, lift = false) {
         const values = args.map((arg) => arg(ctx));
         // A call that runs once, such as MATCH of one key, searches as it does outside an array.
         const own = lift && (lifts === null || values.some((value, k) => lifts(k) && many(value))) ? Object.assign(Object.create(ctx), { lifted: true }) : ctx;
-        return lifts === null ? fn.run(values, own) : lifted(ctx, values, (one) => fn.run(one, own), lifts);
+        const whole = lifts === null || (chooses !== undefined && !values.some((value, k) => chooses(k, values.length) && many(value)));
+        return whole ? fn.run(values, own) : lifted(ctx, values, (one) => fn.run(one, own), lifts);
       };
     }
     case "blank":

@@ -9,11 +9,15 @@ const kind = (value) => (typeof value === "number" ? "n" : typeof value === "str
 const keysOf = (value) => [keyOf(value)];
 const WILD = /[*?~]/;
 
+const along = (range) => (range.height === 1 ? range.width : range.height);
+
 // The values of a one-row or one-column range, in order; null for a range of more than one of each.
+// It stops at the tab's edge: the places past it are blank, which no search finds, and a typed
+// A1:A999999999 has a billion of them.
 function line(range) {
   if (range.height !== 1 && range.width !== 1) return null;
   const out = [];
-  const length = Math.max(range.height, range.width);
+  const length = range.height === 1 ? range.innerWidth : range.innerHeight;
   for (let k = 0; k < length; k++) out.push(range.height === 1 ? range.get(0, k) : range.get(k, 0));
   return out;
 }
@@ -68,6 +72,8 @@ function part(range, top, left, height, width) {
     innerHeight,
     innerWidth,
     outside: height * width - innerHeight * innerWidth,
+    subtotal: (i, j) => range.subtotal?.(top + i, left + j) === true,
+    hiddenRow: (i) => range.hiddenRow?.(top + i) === true,
     get: (i, j) => (i < height && j < width ? range.get(top + i, left + j) : null),
     forEach(visit) {
       for (let i = 0; i < innerHeight; i++) for (let j = 0; j < innerWidth; j++) visit(range.get(top + i, left + j), i, j);
@@ -160,7 +166,7 @@ export const LOOKUP_FUNCTIONS = [
     if (values === null) return error("#VALUE!");
     const result = asRange(args[2]);
     // The result range runs the lookup range's length, or the answer would come from another row.
-    if ((asRange(args[1]).width === 1 ? result.height : result.width) !== values.length) return error("#VALUE!");
+    if ((range.width === 1 ? result.height : result.width) !== along(range)) return error("#VALUE!");
     const mode = args.length > 4 ? position(args[4]) : 0;
     const search = args.length > 5 ? position(args[5]) : 1;
     if (isError(mode)) return mode;
@@ -181,7 +187,7 @@ export const LOOKUP_FUNCTIONS = [
       at = nearest(values, key, mode);
     }
     if (at === -1) return args.length > 3 && !isBlank(args[3]) ? args[3] : error("#N/A");
-    const byRow = asRange(args[1]).width === 1;
+    const byRow = range.width === 1;
     if (byRow) return result.width === 1 ? result.get(at, 0) : part(result, at, 0, 1, result.width);
     return result.height === 1 ? result.get(0, at) : part(result, 0, at, result.height, 1);
   } }],
@@ -198,8 +204,8 @@ export const LOOKUP_FUNCTIONS = [
     const at = find(keys, key, 1);
     if (at === -1) return error("#N/A");
     if (args.length === 2) return across ? search.get(search.height - 1, at) : search.get(at, search.width - 1);
-    const result = line(asRange(args[2]));
-    if (result === null) return error("#N/A");
-    return at < result.length ? result[at] : error("#N/A");
+    const result = asRange(args[2]);
+    if ((result.height !== 1 && result.width !== 1) || at >= along(result)) return error("#N/A");
+    return result.height === 1 ? result.get(0, at) : result.get(at, 0);
   } }],
 ];

@@ -35,10 +35,10 @@ const PLACE = /\b(?:ROW|COLUMN)\s*\(/i;
 
 // The serial a text names when a person types it into a cell in this region as a date, a time or
 // both, or null: how HOUR, MINUTE and TIMEVALUE read a text.
-function typedTime(text, region) {
+function typedTime(text, region, today) {
   const local = neutralInput(text, localeOf(region));
   if (typeof local !== "string") return null;
-  const read = parseInput(local);
+  const read = parseInput(local, { today });
   const kind = fmtKind(read.fmt);
   return typeof read.content === "number" && (kind === "date" || kind === "datetime" || kind === "time") ? read.content : null;
 }
@@ -612,6 +612,8 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
   function storeSpills(homes) {
     const written = [];
     const writes = [];
+    // As in `store`: what changed because the day or a function did, not an edit, is written quietly.
+    const soft = [];
     const at = (key) => {
       const [sheet, row, col] = key.split("\u0000");
       const tab = tabs.get(sheet);
@@ -630,7 +632,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
         const cell = tab.backing.cell(r, c);
         const next = filledParts(cell, tab.backing.cols()[c], homeCell, held.matrix[i][j]);
         if (cell !== null && cell.spill === true && ["text", "v", "n", "t"].every((field) => cell[field] === next[field])) continue;
-        writes.push([tab.backing, r, c, next]);
+        (hushed?.has(formulas.get(home)) ? soft : writes).push([tab.backing, r, c, next]);
         written.push({ sheet, row, col });
       }
     }
@@ -640,11 +642,12 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       const cell = r < 0 || c < 0 ? null : tab.backing.cell(r, c);
       if (cell === null || cell.spill !== true) continue;
       const kept = Object.fromEntries(["fmt", "style"].filter((field) => cell[field] !== undefined).map((field) => [field, cell[field]]));
-      writes.push([tab.backing, r, c, Object.keys(kept).length > 0 ? { text: "", ...kept } : null]);
+      (hushed !== null && !loading ? soft : writes).push([tab.backing, r, c, Object.keys(kept).length > 0 ? { text: "", ...kept } : null]);
       written.push({ sheet, row, col });
     }
     freed.clear();
     if (writes.length > 0) write(() => writes.forEach(([backing, r, c, next]) => backing.putCell(r, c, next)));
+    if (soft.length > 0) quiet(() => soft.forEach(([backing, r, c, next]) => backing.putCell(r, c, next)));
     return written;
   }
 
@@ -870,7 +873,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
       now,
       random,
       locale: region,
-      time: (text) => typedTime(text, region),
+      time: (text) => typedTime(text, region, Math.floor(now())),
       spend,
       shared: lines.shared,
     };
@@ -885,7 +888,10 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
           return cell === undefined || isRange(cell) ? null : typeof cell === "number" && !Number.isFinite(cell) ? error("#NUM!") : cell;
         };
         const matrix = Array.from({ length: value.height }, (_, i) => Array.from({ length: value.width }, (_, j) => one(i, j)));
-        return matrix.every((row) => row.every(fits)) ? { matrix } : error("#NUM!", "workbook-size");
+        const before = made;
+        if (matrix.every((row) => row.every(fits))) return { matrix };
+        made = before;
+        return error("#NUM!", "workbook-size");
       }
       value = single(value);
     } catch (err) {
@@ -899,7 +905,9 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     }
     if (value === undefined || isRange(value)) return value === undefined ? null : error("#VALUE!");
     if (typeof value === "number" && !Number.isFinite(value)) return error("#NUM!");
-    return fits(value) ? value : error("#NUM!", "workbook-size");
+    if (fits(value)) return value;
+    made -= value.length;
+    return error("#NUM!", "workbook-size");
   }
 
   // The cell's stored parts for a result, the cell's format fields kept.
@@ -995,7 +1003,7 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     forget();
     last = done.size;
     const written = store([...done, ...kept.filter((entry) => !done.has(entry))], own);
-    return [...written, ...storeSpills([...done].map((entry) => entry.key))];
+    return [...written, ...storeSpills([...done, ...kept].map((entry) => entry.key))];
   }
 
   function scanTab(tab, seeds) {
@@ -1176,7 +1184,8 @@ export function createEngine(wb, { derive = defaultDerive, write = (fn) => fn(),
     }
     if (reframed) for (const key of spills.keys()) if (formulas.has(key)) seeds.push(key);
     if (reframed) for (const entry of dynamics) seeds.push(entry.key);
-    const shownMoved = new Set(changed.rows.filter((change) => change.kind === "hidden").map((change) => change.sheet));
+    // A page undo shows or hides a row by its markup alone, and arrives as a tab read again.
+    const shownMoved = new Set([...changed.sheets, ...changed.rows.filter((change) => change.kind === "hidden").map((change) => change.sheet)]);
     if (shownMoved.size > 0) for (const entry of formulas.values()) if (entry.subtotal && entry.refs.some((ref) => shownMoved.has(ref.s))) seeds.push(entry.key);
     for (const { sheet, row, col } of changed.cells) {
       const tab = tabs.get(sheet);

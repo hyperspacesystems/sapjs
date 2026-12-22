@@ -71,7 +71,7 @@ const call = (min, max, reads, body) => ({
 
 // `call` for a function that reads the file's region: the body gets the region last.
 const regional = (min, max, reads, body) => ({
-  run: (args, ctx) => call(min, max, reads, (...values) => body(...values, localeOf(ctx.locale))).run(args),
+  run: (args, ctx) => call(min, max, reads, (...values) => body(...values, localeOf(ctx.locale), ctx)).run(args),
 });
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -196,12 +196,12 @@ export const TEXT_FUNCTIONS = [
   })],
   ["TEXT", regional(2, 2, [single, text], (value, fmt, locale) => textOf(value, fmt, locale))],
   // A text reads as a person typing it into a cell would: "1,234", "12%", "$1,000", a date.
-  ["VALUE", regional(1, 1, [single], (value, locale) => {
+  ["VALUE", regional(1, 1, [single], (value, locale, ctx) => {
     if (typeof value === "number") return value;
     if (isBlank(value)) return 0;
     if (typeof value !== "string") return error("#VALUE!");
     const local = neutralInput(value, locale);
-    const read = typeof local === "string" ? parseInput(local).content : null;
+    const read = typeof local === "string" ? parseInput(local, { today: ctx.now ? Math.floor(ctx.now()) : undefined }).content : null;
     if (typeof read === "number") return read;
     const plain = toNumber(value);
     return isError(plain) ? error("#VALUE!") : plain;

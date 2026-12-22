@@ -326,9 +326,12 @@ const FUNCTIONS = new Map([
     const ranges = args.map(asRange);
     const { height, width } = ranges[0];
     if (ranges.some((range) => range.height !== height || range.width !== width)) return error("#VALUE!");
+    // Past the edge of every range's tab there is nothing to add.
+    const innerHeight = Math.max(...ranges.map((range) => range.innerHeight));
+    const innerWidth = Math.max(...ranges.map((range) => range.innerWidth));
     let total = 0;
-    for (let i = 0; i < height; i++) {
-      for (let j = 0; j < width; j++) {
+    for (let i = 0; i < innerHeight; i++) {
+      for (let j = 0; j < innerWidth; j++) {
         let product = 1;
         for (const range of ranges) {
           const value = range.get(i, j);

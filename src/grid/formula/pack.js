@@ -96,29 +96,24 @@ const RANK = {
   },
 };
 
-// Each cell of a range by its place, so two ranges pair cell by cell.
-function cellsOf(value) {
-  const range = asRange(value);
-  const out = new Array(range.height * range.width).fill(null);
-  range.forEach((cell, i, j) => {
-    out[i * range.width + j] = cell;
-  });
-  return out;
-}
-
 const CORREL = {
   run(args) {
     if (args.length !== 2) return error("#N/A");
     if (isError(args[0])) return args[0];
     if (isError(args[1])) return args[1];
-    const [xs, ys] = args.map(cellsOf);
-    if (xs.length !== ys.length) return error("#N/A");
+    const [xs, ys] = args.map(asRange);
+    if (xs.height * xs.width !== ys.height * ys.width) return error("#N/A");
+    // The places both ranges have on their tabs, paired in reading order.
     const pairs = [];
-    for (let i = 0; i < xs.length; i++) {
-      if (isError(xs[i])) return xs[i];
-      if (isError(ys[i])) return ys[i];
-      if (typeof xs[i] === "number" && typeof ys[i] === "number") pairs.push([xs[i], ys[i]]);
-    }
+    let failure = null;
+    ys.forEach((y) => { if (isError(y)) failure ??= y; });
+    xs.forEach((x, i, j) => {
+      if (isError(x)) failure ??= x;
+      const at = i * xs.width + j;
+      const y = ys.get(Math.floor(at / ys.width), at % ys.width);
+      if (typeof x === "number" && typeof y === "number") pairs.push([x, y]);
+    });
+    if (failure !== null) return failure;
     if (pairs.length < 2 || pairs.every(([x]) => x === pairs[0][0]) || pairs.every(([, y]) => y === pairs[0][1])) return error("#DIV/0!");
     const mx = sum(pairs.map(([x]) => x)) / pairs.length;
     const my = sum(pairs.map(([, y]) => y)) / pairs.length;
