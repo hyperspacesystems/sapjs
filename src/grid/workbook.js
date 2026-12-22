@@ -1338,9 +1338,9 @@ function applyMove(run, action, restore, inverseStep) {
 // formula outside keeps its text, so it reads what now sits at its address, and after a whole-width
 // sort the engine scans the tab again (`changed.sorted`). The inverse is the sort back, plus a
 // whole-text restore for each formula whose shift there and back does not give its text again (a
-// row above row 1, a spelling). A frozen row is not sorted whole width. A merge the sort would cut,
-// or a column that is not there, is refused by the row move or the cell write the sort runs (the
-// room codec's `#flat` places say the same).
+// row above row 1, a spelling). A frozen row is not sorted whole width. A merge the sort would cut
+// is refused, by the row move of a whole-width sort and here for a sort inside some columns (the room
+// codec's `#flat` places say the same), and so is a column that is not there, by the cell write.
 const distinctIds = (list) => Array.isArray(list) && list.length > 0 && list.every((id) => typeof id === "string") && new Set(list).size === list.length;
 // Two rows can share one order key (two people adding a row at the end at the same moment). A sort
 // that copied its slots' keys would leave such rows in id order, so a run of slots sharing one key,
@@ -1416,6 +1416,10 @@ function applySort(run, action, restore) {
     const cells = [];
     const places = action.to !== undefined ? action.to.map((id) => b.rowIndex(id)) : slots;
     if (places.some((at) => at < 0)) return refusal("missing_row", "a sort's target row is not in the sheet");
+    const within = action.cols.map((id) => b.colIndex(id));
+    if (action.to === undefined && mergeBoxes(b).some((box) => was.some((at) => box.row <= at && box.bottom >= at) && within.some((c) => box.col <= c && box.right >= c))) {
+      return refusal("merge_cut", "a sort inside some columns does not move a merged cell");
+    }
     action.rows.forEach((id, i) => {
       const target = b.rows()[places[i]].id;
       for (const colId of action.cols) {

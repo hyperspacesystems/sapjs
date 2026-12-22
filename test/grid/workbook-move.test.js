@@ -144,6 +144,13 @@ test("a range over a row the cut leaves behind keeps its place, and so does one 
   expect(split.out).toBe("applied");
   expect(shot(apart).B).toEqual(["=SUM(A1:A2)", "=C1*10", "=SUM(A1:A3)", "=A3*2"]);
   expect(at(apart, "s1", "r3", "a")).toBe("=C1+C3");
+
+  // So does a rule: the row left behind keeps it, and no row beside the new place gets it.
+  const ruled = book();
+  ruled.sheets()[0].backing.setRules([{ id: "k1", pos: "V", kind: "list", range: "A1:A3", items: ["x"] }]);
+  const gone = applyWorkbook(ruled, move(["r1", "r3"], ["a"], { sheet: "s1", rows: ["r1", "r3"], cols: ["c"] }), {});
+  expect(gone.out).toBe("applied");
+  expect(ruled.sheets()[0].backing.rules().map((rule) => rule.range)).toEqual(["A1:A3"]);
 });
 
 test("a move is refused when its place has another shape, when it takes merged cells, or when a tab is missing", () => {

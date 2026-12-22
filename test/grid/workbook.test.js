@@ -464,7 +464,7 @@ test("a sort that would move a frozen row, cut a merge or name a missing column 
   expect(applyWorkbook(wb, { v: 1, t: "merge", sheet: "s1", from: ["s1r3", "s1c1"], to: ["s1r4", "s1c1"], clears: [] }).out).toBe("applied");
   const before = bytes(wb);
   const sort = (rows, cols) => applyWorkbook(wb, { v: 1, t: "sort", sheet: "s1", rows, cols }).code;
-  expect([sort(["s1r2", "s1r1"], null), sort(["s1r3", "s1r2"], null), sort(["s1r5", "s1r2"], ["s1c2", "s1c9"]), sort(["s1r4", "s1r2"], ["s1c1"])]).toEqual(["bad_action", "merge_cut", "missing_col", "covered_cell"]);
+  expect([sort(["s1r2", "s1r1"], null), sort(["s1r3", "s1r2"], null), sort(["s1r5", "s1r2"], ["s1c2", "s1c9"]), sort(["s1r4", "s1r2"], ["s1c1"]), sort(["s1r3", "s1r2"], ["s1c1"])]).toEqual(["bad_action", "merge_cut", "missing_col", "merge_cut", "merge_cut"]);
   expect(bytes(wb)).toBe(before);
 });
 
