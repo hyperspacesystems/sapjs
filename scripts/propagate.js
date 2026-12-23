@@ -104,7 +104,7 @@ const CODEC_HEADER = `// GENERATED — do not edit. Bundled from sapjs/src/grid/
 `
 
 function buildCodecVendor() {
-  const result = buildSync({ entryPoints: [codecEntry], bundle: true, format: 'esm', write: false, legalComments: 'none' })
+  const result = buildSync({ absWorkingDir: rootDir, entryPoints: [codecEntry], bundle: true, format: 'esm', write: false, legalComments: 'none' })
   return CODEC_HEADER + '\n' + result.outputFiles[0].text
 }
 
@@ -117,7 +117,7 @@ const FORMULA_HEADER = `// GENERATED — do not edit. Bundled from sapjs/src/gri
 `
 
 function buildFormulaVendor() {
-  const result = buildSync({ entryPoints: [formulaEntry], bundle: true, format: 'esm', write: false, legalComments: 'none' })
+  const result = buildSync({ absWorkingDir: rootDir, entryPoints: [formulaEntry], bundle: true, format: 'esm', write: false, legalComments: 'none' })
   return FORMULA_HEADER + '\n' + result.outputFiles[0].text
 }
 
@@ -156,7 +156,7 @@ const pluginHeader = source => `// GENERATED — do not edit. Vendored from sapj
 
 function buildPluginEsm(file) {
   const entry = path.join(rootDir, 'src', 'plugins', `${file}.js`)
-  const result = buildSync({ entryPoints: [entry], bundle: true, format: 'esm', minify: true, write: false, legalComments: 'none' })
+  const result = buildSync({ absWorkingDir: rootDir, entryPoints: [entry], bundle: true, format: 'esm', minify: true, write: false, legalComments: 'none' })
   return pluginHeader(`src/plugins/${file}.js`) + result.outputFiles[0].text
 }
 
