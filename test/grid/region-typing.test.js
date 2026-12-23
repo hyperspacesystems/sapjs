@@ -56,6 +56,9 @@ test.each([
   ["de", "14.3.2026", "dd.mm.yyyy"],
   ["en-GB", "14/3/2026", "dd/mm/yyyy"],
   ["nl", "14-3-2026", "dd-mm-yyyy"],
+  ["de", "14-3-2026", "dd.mm.yyyy"],
+  ["en-GB", "14-3-26", "dd/mm/yyyy"],
+  ["fr", "14-3-2026 10:30", "dd/mm/yyyy hh:mm"],
   ["fr", "14/3/2026 10:30", "dd/mm/yyyy hh:mm"],
   ["en-AU", "14/3/2026 10:30:15", "d/m/yyyy h:mm:ss"],
   ["en-NZ", "14/3/2026 10:30:15", "d/mm/yyyy h:mm:ss"],
@@ -74,15 +77,34 @@ test("a date in the other order is not a date", () => {
   expect(typeof typed("14/3/2026", "en-US").content).toBe("string");
 });
 
+// Guards: text that is no date is kept as it was typed. Bug: its first two numbers traded places, so
+// 31/2/2026 was stored as 2/31/2026, and a Dutch part number 10-45-2026 as 45-10-2026.
+test.each([
+  ["en-GB", "3/14/2026"],
+  ["en-GB", "31/2/2026"],
+  ["de", "31.2.2026"],
+  ["nl", "10-45-2026"],
+  ["en-GB", "10-45-2026"],
+  ["de", "5-12"],
+  ["en-GB", "5-12-202"],
+])("%s keeps %s as it was typed", (tag, text) => {
+  expect(typed(text, tag)).toEqual({ content: text });
+});
+
+// Guards: a day first date with no year still takes this year's. Bug: February 29 is refused.
+test("29.2. is February 29 in a leap year", () => {
+  expect(parseInput(neutralInput("29.2.", localeOf("de")), { today: 45400 }).content).toBe(45351);
+});
+
 // Guards: a month-name date reads as a date in a day-first English region, as in the United
-// States, and "14 Mar" is 14 March this year; a numeric date with a time is still read day first
-// or not at all. Bug: a British file stores "14 March 2026" and "March 14, 2026" as text, which
+// States, and "14 Mar" is 14 March this year; a numeric date with a time is read day first.
+// Bug: a British file stores "14 March 2026" and "March 14, 2026" as text, which
 // neither sorts nor counts as a date.
 test.each(["en-GB", "en-IE", "en-AU", "en-NZ"])("%s reads month-name dates", (tag) => {
   for (const text of ["14 March 2026", "March 14, 2026", "14 Mar 2026"]) expect(typed(text, tag)).toEqual({ content: 46095, fmt: "mmm d, yyyy" });
   expect(typed("14 March 2026 10:30", tag)).toEqual({ content: 46095.4375, fmt: { "en-GB": "dd/mm/yyyy hh:mm", "en-IE": "dd/mm/yyyy hh:mm", "en-AU": "d/m/yyyy h:mm", "en-NZ": "d/mm/yyyy h:mm" }[tag] });
   expect(parseInput(neutralInput("14 Mar", localeOf(tag)), { today: 46095 })).toEqual({ content: 46095, fmt: "mmm d, yyyy" });
-  expect(typeof typed("3-4-2026 10:00 PM", tag).content).toBe("string");
+  expect(typed("3-4-2026 10:00 PM", tag).content).toBeCloseTo(46115 + 22 / 24, 9);
 });
 
 // Guards: a French number grouped with a plain space reads as a number. Bug: the region's group

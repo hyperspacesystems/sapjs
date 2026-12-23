@@ -103,15 +103,19 @@ export function typedFmt(fmt, locale) {
   return fmt;
 }
 
-const DATE_ORDER = (locale) => new RegExp(`^(\\d{1,2})${escape(locale.dateSep)}(\\d{1,2})(?:${escape(locale.dateSep)}(\\d{2,4}))?${locale.dateSep === "." ? "\\.?" : ""}(\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp][Mm])?)?$`);
+const CLOCK = "(\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[AaPp][Mm])?)?";
+const DATE_ORDER = (locale) => new RegExp(`^(\\d{1,2})${escape(locale.dateSep)}(\\d{1,2})(?:${escape(locale.dateSep)}(\\d{2,4}))?${locale.dateSep === "." ? "\\.?" : ""}${CLOCK}$`);
+// Hyphens join a date in every region, as in the United States, when it has its year.
+const HYPHENS = new RegExp(`^(\\d{1,2})-(\\d{1,2})-(\\d{2,4})${CLOCK}$`);
 
 // English month names read alike in every English region: "14 March 2026" and "March 14, 2026"
 // name their month, and a day-first region types "14 Mar" for 14 March this year.
 const NAMED_MONTH = new RegExp(`(?:^|\\s)(?:${MONTH_NAME})(?=$|[\\s,])`, "i");
 const DAY_MONTH = new RegExp(`^(0?[1-9]|[12]\\d|3[01])\\s+(${MONTH_NAME})$`, "i");
 
-// A day to read a date with no year on ("1/2"), when only whether the text is a date matters.
-const ANY_DAY = 45000;
+// A day to read a date with no year on ("1/2"), when only whether the text is a date matters: in
+// a leap year, so February 29 is one.
+const ANY_DAY = 45366;
 
 // What a person in this locale typed into a cell, as the text `parseInput` reads the same way in
 // the neutral form: "1.234,56" is "1,234.56", "5.3.2024" is "3/5/2024", "WAHR" is "TRUE", and a
@@ -133,8 +137,12 @@ export function neutralInput(text, locale) {
   const bare = money === null ? trimmed : money[2] !== undefined ? money[1] + money[3] : money[4];
   const number = new RegExp(`^([+-]?)([1-9]\\d{0,2}(?:${group}\\d{3})+|\\d+)?(?:${escape(locale.point)}(\\d+))?([eE][+-]?\\d+)?(\\s*%)?$`).exec(bare);
   if (number && (number[2] || number[3]) && !(mark !== "" && (number[4] || number[5]))) return `${number[1]}${mark}${(number[2] ?? "0").replace(/\D/g, ",")}${number[3] ? "." + number[3] : ""}${number[4] ?? ""}${number[5] ? "%" : ""}`;
-  const date = DATE_ORDER(locale).exec(trimmed);
-  if (date) return `${date[2]}/${date[1]}${date[3] ? "/" + date[3] : ""}${date[4] ?? ""}`;
+  const date = DATE_ORDER(locale).exec(trimmed) ?? HYPHENS.exec(trimmed);
+  if (date) {
+    const swapped = `${date[2]}/${date[1]}${date[3] ? "/" + date[3] : ""}${date[4] ?? ""}`;
+    // A day that does not exist ("31/2/2026") stays as it was typed.
+    if (typeof parseInput(swapped, { today: ANY_DAY }).content === "number") return swapped;
+  }
   if (neutralFormulas(locale)) {
     const dayMonth = DAY_MONTH.exec(trimmed);
     if (dayMonth) return `${dayMonth[2]} ${dayMonth[1]}`;
